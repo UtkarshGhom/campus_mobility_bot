@@ -1,0 +1,80 @@
+{
+  "buildings": [
+    {"name": "Main Gate & Security", "x": 0.0, "y": -120.0},
+    {"name": "Sports & Athletics Complex", "x": -95.0, "y": -44.0},
+    {"name": "Academic Wing & Auditorium", "x": 75.0, "y": -44.0},
+    {"name": "Heritage Monument", "x": 0.0, "y": -42.0},
+    {"name": "Main Admin Building", "x": 0.0, "y": 16.0},
+    {"name": "Applied Science Block", "x": -65.0, "y": 40.0},
+    {"name": "EV & Mech Workshop", "x": 66.0, "y": 40.0},
+    {"name": "Central Dome Library", "x": 0.0, "y": 48.0},
+    {"name": "Robotics & Innovation Block", "x": -77.0, "y": 91.0},
+    {"name": "CS / IT Block", "x": 53.0, "y": 92.0}
+  ],
+  "docks": {
+    "dock_1": {
+      "label": "EV Dock 1 · SW Gate",
+      "dock_pose": [-18.0, -95.0, -1.5708],
+      "pre_dock_node": "pre_dock_1",
+      "pre_dock_pose": [-18.0, -85.0, 1.5708]
+    },
+    "dock_2": {
+      "label": "EV Dock 2 · SE Gate",
+      "dock_pose": [18.0, -95.0, -1.5708],
+      "pre_dock_node": "pre_dock_2",
+      "pre_dock_pose": [18.0, -85.0, 1.5708]
+    },
+    "dock_3": {
+      "label": "EV Dock 3 · Central West",
+      "dock_pose": [-42.0, -55.0, 1.5708],
+      "pre_dock_node": "pre_dock_3",
+      "pre_dock_pose": [-42.0, -63.0, -1.5708]
+    }
+  },
+  "nodes": {
+    "pre_dock_1": [-18.0, -85.0],
+    "pre_dock_2": [18.0, -85.0],
+    "pre_dock_3": [-42.0, -63.0],
+    "Main_Gate": [0.0, -108.0],
+    "Avenue_South_Entry": [2.8, -85.0],
+    "Avenue_Return_Entry": [-2.8, -85.0],
+    "Admin_Block_Front": [2.8, -63.0],
+    "Admin_Plaza_West": [-2.8, -63.0],
+    "SW_EV_Parking": [-32.0, -85.0],
+    "SE_EV_Parking": [32.0, -85.0],
+    "Sports_Complex_Plaza": [-34.0, -63.0],
+    "Academic_East_Plaza": [32.0, -63.0],
+    "East_Corridor_South": [44.0, -63.0],
+    "East_Corridor_North": [44.0, -18.0],
+    "Workshop_Road_East": [54.0, -14.0]
+  },
+  "edges": [
+    ["pre_dock_1", "Avenue_Return_Entry"],
+    ["pre_dock_1", "SW_EV_Parking"],
+    ["pre_dock_2", "Avenue_South_Entry"],
+    ["pre_dock_2", "SE_EV_Parking"],
+    ["pre_dock_3", "Sports_Complex_Plaza"],
+    ["Main_Gate", "Avenue_South_Entry"],
+    ["Main_Gate", "Avenue_Return_Entry"],
+    ["Avenue_South_Entry", "Avenue_Return_Entry"],
+    ["Avenue_South_Entry", "Admin_Block_Front"],
+    ["Avenue_Return_Entry", "Admin_Plaza_West"],
+    ["Admin_Block_Front", "Admin_Plaza_West"],
+    ["Admin_Block_Front", "Academic_East_Plaza"],
+    ["Admin_Plaza_West", "Sports_Complex_Plaza"],
+    ["Sports_Complex_Plaza", "SW_EV_Parking"],
+    ["Academic_East_Plaza", "SE_EV_Parking"],
+    ["Academic_East_Plaza", "East_Corridor_South"],
+    ["East_Corridor_South", "East_Corridor_North"],
+    ["East_Corridor_North", "Workshop_Road_East"]
+  ],
+  "destinations": [
+    {"id": "Admin_Block_Front", "label": "Main Admin Building", "yaw": 1.5708},
+    {"id": "Main_Gate", "label": "Main Gate & Security", "yaw": -1.5708},
+    {"id": "Sports_Complex_Plaza", "label": "Sports & Athletics Complex", "yaw": 3.1416},
+    {"id": "Academic_East_Plaza", "label": "Auditorium & Academic Wing", "yaw": 0.0},
+    {"id": "Workshop_Road_East", "label": "EV & Mechanical Workshop", "yaw": 0.5},
+    {"id": "SW_EV_Parking", "label": "SW EV Parking Plaza", "yaw": 3.1416},
+    {"id": "SE_EV_Parking", "label": "SE EV Parking Plaza", "yaw": 0.0}
+  ]
+}

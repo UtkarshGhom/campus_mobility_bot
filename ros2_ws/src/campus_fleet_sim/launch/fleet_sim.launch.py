@@ -17,18 +17,18 @@ CAMPUS_ROOT = "/home/utkarsh/ait_ws/AIT_Gazebo_SDF"
 ROBOTS = [
     {
         "ns": "bot_1",
-        "x": 0.0,
-        "y": -108.0,
+        "x": -18.0,
+        "y": -95.0,
         "z": 0.06,
-        "yaw": 1.5708,
+        "yaw": -1.5708,
         "rgb": ("0.10", "0.52", "1.00"),
     },
     {
         "ns": "bot_2",
-        "x": 36.0,
-        "y": -64.0,
+        "x": 18.0,
+        "y": -95.0,
         "z": 0.06,
-        "yaw": 2.35,
+        "yaw": -1.5708,
         "rgb": ("0.15", "0.78", "0.35"),
     },
     {
@@ -36,7 +36,7 @@ ROBOTS = [
         "x": -42.0,
         "y": -55.0,
         "z": 0.06,
-        "yaw": 0.0,
+        "yaw": 1.5708,
         "rgb": ("1.00", "0.58", "0.08"),
     },
 ]
@@ -58,7 +58,7 @@ def generate_launch_description():
     ros_gz_sim_share = get_package_share_directory("ros_gz_sim")
 
     world_file = os.path.join(CAMPUS_ROOT, "world_fleet.sdf")
-    map_yaml = os.path.join(CAMPUS_ROOT, "maps", "ait_campus.yaml")
+    map_yaml = os.path.join(CAMPUS_ROOT, "maps", "campus_clean.yaml")
     models_dir = os.path.join(CAMPUS_ROOT, "models")
     xacro_file = os.path.join(pkg_share, "urdf", "ev_bot.urdf.xacro")
     nav2_template = os.path.join(pkg_share, "config", "nav2_params_template.yaml")
@@ -257,7 +257,7 @@ def generate_launch_description():
             ),
         ])
 
-        actions.extend([rsp, spawn, static_tf, bridge, nav2_group])
+        actions.extend([rsp, spawn, bridge, nav2_group])
 
     fleet_manager = Node(
         package="campus_fleet_sim",

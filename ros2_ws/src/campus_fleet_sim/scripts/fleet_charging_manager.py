@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
+import heapq
 import json
 import math
+import os
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -33,9 +36,10 @@ class ChargingDock:
     dock_x: float
     dock_y: float
     dock_yaw: float
+    pre_node: str
     pre_x: float
     pre_y: float
-    status: str = "FREE"  # FREE, RESERVED, CHARGING
+    status: str = "OCCUPIED"  # FREE, RESERVED, OCCUPIED, CHARGING
     occupant: Optional[str] = None
     queue: List[str] = field(default_factory=list)
 
@@ -45,26 +49,33 @@ class RobotState:
     ns: str
     label: str
     color_hex: str
+    home_dock: str
     spawn_x: float
     spawn_y: float
     spawn_yaw: float
     x: float
     y: float
     yaw: float
+    prev_bat_x: float = 0.0
+    prev_bat_y: float = 0.0
     vx: float = 0.0
     wz: float = 0.0
-    soc: float = 80.0
-    voltage: float = 25.4
-    current: float = -2.0
-    temp_c: float = 29.5
-    soh: float = 98.5
-    state: str = "INIT"  # INIT, PATROL, GOING_TO_DOCK, DOCKING, CHARGING, UNDOCKING, YIELDING
+    soc: float = 100.0
+    voltage: float = 26.2
+    current: float = 0.0
+    temp_c: float = 28.0
+    soh: float = 99.0
+    dist_traveled_m: float = 0.0
+    state: str = "DOCKED_IDLE"
+    # DOCKED_IDLE, UNDOCKING, NAVIGATING, ARRIVED, RETURNING_TO_DOCK, DOCKING, CHARGING
     thermal_alert: bool = False
+    mission_dest: str = ""
     target_name: str = ""
     target_x: float = 0.0
     target_y: float = 0.0
     assigned_dock: Optional[str] = None
-    patrol_idx: int = 0
+    route_queue: List[str] = field(default_factory=list)
+    planned_coords: List[List[float]] = field(default_factory=list)
     nav_goal_handle: Optional[object] = None
     nav_active: bool = False
     nav_ready: bool = False
@@ -76,65 +87,89 @@ class RobotState:
     last_trail_y: float = 0.0
 
 
-WAYPOINTS = {
-    "Main_Gate_Avenue": (0.0, -92.0, 1.5708),
-    "Plaza_South_West": (-28.0, -82.0, 2.35),
-    "Plaza_South_East": (24.0, -88.0, 0.78),
-    "Plaza_West_Side": (-42.0, -55.0, 0.0),
-    "Plaza_East_Side": (36.0, -64.0, 2.35),
-    "South_West_Corner": (-45.0, -88.0, 3.1416),
-    "West_Road_South": (-120.0, -95.0, 1.5708),
-    "West_Road_Mid": (-120.0, 15.0, 1.5708),
-    "Mid_Hub_West": (-60.0, 64.0, 0.0),
-}
-
-PATROL_ROUTES = {
-    "bot_1": ["Main_Gate_Avenue", "Plaza_South_West", "Plaza_South_East", "Main_Gate_Avenue"],
-    "bot_2": ["Plaza_South_East", "Main_Gate_Avenue", "Plaza_South_West", "Plaza_East_Side"],
-    "bot_3": ["South_West_Corner", "West_Road_South", "West_Road_Mid", "Mid_Hub_West", "Plaza_South_West"],
-}
-
-
 class FleetChargingManager(Node):
     def __init__(self):
         super().__init__("fleet_charging_manager")
 
-        self.declare_parameter("low_soc_threshold", 25.0)
-        self.declare_parameter("full_soc_threshold", 92.0)
-        self.declare_parameter("charge_rate_pct_per_s", 6.5)
-        self.declare_parameter("base_drain_pct_per_s", 0.35)
-        self.declare_parameter("drive_drain_pct_per_s", 0.65)
-        self.declare_parameter("startup_delay_s", 8.0)
+        self.declare_parameter("low_soc_threshold", 20.0)
+        self.declare_parameter("full_soc_threshold", 100.0)
+        self.declare_parameter("charge_rate_pct_per_s", 6.0)
+        self.declare_parameter("drain_pct_per_meter", 0.40)
+        self.declare_parameter("avionics_drain_pct_per_s", 0.04)
 
         self.low_soc = float(self.get_parameter("low_soc_threshold").value)
         self.full_soc = float(self.get_parameter("full_soc_threshold").value)
         self.charge_rate = float(self.get_parameter("charge_rate_pct_per_s").value)
-        self.base_drain = float(self.get_parameter("base_drain_pct_per_s").value)
-        self.drive_drain = float(self.get_parameter("drive_drain_pct_per_s").value)
-        self.startup_delay = float(self.get_parameter("startup_delay_s").value)
-        self.start_wall_t = time.monotonic()
+        self.drain_per_m = float(self.get_parameter("drain_pct_per_meter").value)
+        self.avionics_drain = float(self.get_parameter("avionics_drain_pct_per_s").value)
 
-        self.docks: Dict[str, ChargingDock] = {
-            "dock_1": ChargingDock("dock_1", "SW Gate Charger", -22.0, -95.0, math.pi, -19.6, -95.0),
-            "dock_2": ChargingDock("dock_2", "SE Academic Charger", 26.0, -72.0, 0.0, 23.6, -72.0),
-            "dock_3": ChargingDock("dock_3", "Mid-Campus Hub Charger", -36.0, 64.0, math.pi / 2.0, -36.0, 61.6),
-        }
+        pkg_share = get_package_share_directory("campus_fleet_sim")
+        with open(os.path.join(pkg_share, "config", "campus_map.json"), "r") as f:
+            self.campus_cfg = json.load(f)
 
-        self.robots: Dict[str, RobotState] = {
-            "bot_1": RobotState("bot_1", "EV-Bot 1 (Blue)", "#1E88E5", 0.0, -108.0, math.pi / 2.0, 0.0, -108.0, math.pi / 2.0, soc=78.0, soh=99.1, patrol_idx=0),
-            "bot_2": RobotState("bot_2", "EV-Bot 2 (Green)", "#2E7D32", 36.0, -64.0, 2.35, 36.0, -64.0, 2.35, soc=38.0, soh=97.8, patrol_idx=0),
-            "bot_3": RobotState("bot_3", "EV-Bot 3 (Amber)", "#FB8C00", -42.0, -55.0, 0.0, -42.0, -55.0, 0.0, soc=91.0, soh=98.6, patrol_idx=0),
-        }
+        self.nodes: Dict[str, List[float]] = self.campus_cfg["nodes"]
+        self.destinations = {d["id"]: d for d in self.campus_cfg["destinations"]}
+        self.adj: Dict[str, List[Tuple[str, float]]] = {k: [] for k in self.nodes}
+        for u, v in self.campus_cfg["edges"]:
+            w = math.hypot(self.nodes[u][0] - self.nodes[v][0], self.nodes[u][1] - self.nodes[v][1])
+            self.adj[u].append((v, w))
+            self.adj[v].append((u, w))
+
+        self.docks: Dict[str, ChargingDock] = {}
+        for did, dcfg in self.campus_cfg["docks"].items():
+            dx, dy, dyaw = dcfg["dock_pose"]
+            px, py, _ = dcfg["pre_dock_pose"]
+            self.docks[did] = ChargingDock(
+                dock_id=did,
+                label=dcfg["label"],
+                dock_x=dx,
+                dock_y=dy,
+                dock_yaw=dyaw,
+                pre_node=dcfg["pre_dock_node"],
+                pre_x=px,
+                pre_y=py,
+                status="OCCUPIED",
+            )
+
+        self.robots: Dict[str, RobotState] = {}
+        specs = [
+            ("bot_1", "EV-Bot 1 (Blue)", "#1E88E5", "dock_1", 99.2),
+            ("bot_2", "EV-Bot 2 (Green)", "#2E7D32", "dock_2", 98.4),
+            ("bot_3", "EV-Bot 3 (Amber)", "#FB8C00", "dock_3", 98.9),
+        ]
+        for ns, label, color, home_id, soh in specs:
+            d = self.docks[home_id]
+            d.occupant = ns
+            rb = RobotState(
+                ns=ns,
+                label=label,
+                color_hex=color,
+                home_dock=home_id,
+                spawn_x=d.dock_x,
+                spawn_y=d.dock_y,
+                spawn_yaw=d.dock_yaw,
+                x=d.dock_x,
+                y=d.dock_y,
+                yaw=d.dock_yaw,
+                prev_bat_x=d.dock_x,
+                prev_bat_y=d.dock_y,
+                soh=soh,
+                assigned_dock=home_id,
+                target_name=d.label,
+                target_x=d.dock_x,
+                target_y=d.dock_y,
+                last_trail_x=d.dock_x,
+                last_trail_y=d.dock_y,
+                trail=[[round(d.dock_x, 2), round(d.dock_y, 2)]],
+            )
+            self.robots[ns] = rb
 
         self.nav_clients: Dict[str, ActionClient] = {}
         self.cmd_pubs = {}
         self.bat_pubs = {}
         self.alerts: List[dict] = []
 
-        for ns, rb in self.robots.items():
-            rb.last_trail_x = rb.x
-            rb.last_trail_y = rb.y
-            rb.trail.append([round(rb.x, 2), round(rb.y, 2)])
+        for ns in self.robots:
             self.create_subscription(
                 Odometry,
                 f"/{ns}/odom",
@@ -150,9 +185,9 @@ class FleetChargingManager(Node):
 
         self.last_tick_t = time.monotonic()
         self.create_timer(0.2, self._control_tick)
-        self.create_timer(0.5, self._publish_telemetry)
-        self._push_alert("SYSTEM", "Fleet & Smart EV Charging Coordinator online.")
-        self.get_logger().info("FleetChargingManager initialized for 3 EV bots & 3 charging docks.")
+        self.create_timer(0.4, self._publish_telemetry)
+        self._push_alert("SYSTEM", "Fleet ready. All 3 EV bots docked at charging stations. Select a destination to dispatch.", "INFO")
+        self.get_logger().info("FleetChargingManager ready (docked-standby mode).")
 
     def _push_alert(self, source: str, message: str, level: str = "INFO"):
         self.alerts.insert(0, {
@@ -161,29 +196,58 @@ class FleetChargingManager(Node):
             "level": level,
             "message": message,
         })
-        self.alerts = self.alerts[:18]
+        self.alerts = self.alerts[:20]
+
+    def _nearest_node(self, x: float, y: float) -> str:
+        return min(
+            self.nodes.keys(),
+            key=lambda k: math.hypot(self.nodes[k][0] - x, self.nodes[k][1] - y),
+        )
+
+    def _shortest_path(self, start_node: str, end_node: str) -> List[str]:
+        if start_node == end_node:
+            return [end_node]
+        dist = {start_node: 0.0}
+        prev = {}
+        pq = [(0.0, start_node)]
+        while pq:
+            d, u = heapq.heappop(pq)
+            if u == end_node:
+                break
+            if d > dist.get(u, float("inf")):
+                continue
+            for v, w in self.adj[u]:
+                nd = d + w
+                if nd < dist.get(v, float("inf")):
+                    dist[v] = nd
+                    prev[v] = u
+                    heapq.heappush(pq, (nd, v))
+        if end_node not in prev and start_node != end_node:
+            return [end_node]
+        path = []
+        cur = end_node
+        while cur != start_node:
+            path.append(cur)
+            cur = prev[cur]
+        path.append(start_node)
+        path.reverse()
+        return path
 
     def _odom_cb(self, ns: str, msg: Odometry):
         rb = self.robots[ns]
-        # DiffDrive publishes pose in <ns>/odom aligned to spawn pose in map
-        lx = msg.pose.pose.position.x
-        ly = msg.pose.pose.position.y
+        # OdometryPublisher reports exact world pose in map frame
+        rb.x = msg.pose.pose.position.x
+        rb.y = msg.pose.pose.position.y
         q = msg.pose.pose.orientation
-        lyaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
-
-        cos_s = math.cos(rb.spawn_yaw)
-        sin_s = math.sin(rb.spawn_yaw)
-        rb.x = rb.spawn_x + (lx * cos_s - ly * sin_s)
-        rb.y = rb.spawn_y + (lx * sin_s + ly * cos_s)
-        rb.yaw = wrap_angle(rb.spawn_yaw + lyaw)
+        rb.yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         rb.vx = msg.twist.twist.linear.x
         rb.wz = msg.twist.twist.angular.z
 
-        if math.hypot(rb.x - rb.last_trail_x, rb.y - rb.last_trail_y) >= 1.2:
+        if math.hypot(rb.x - rb.last_trail_x, rb.y - rb.last_trail_y) >= 0.8:
             rb.last_trail_x = rb.x
             rb.last_trail_y = rb.y
             rb.trail.append([round(rb.x, 2), round(rb.y, 2)])
-            if len(rb.trail) > 90:
+            if len(rb.trail) > 160:
                 rb.trail.pop(0)
 
     def _command_cb(self, msg: String):
@@ -193,64 +257,167 @@ class FleetChargingManager(Node):
             return
         cmd = data.get("cmd")
         bot = data.get("bot")
-        if cmd == "force_low_battery" and bot in self.robots:
+
+        if cmd == "start_mission" and bot in self.robots:
+            dest = data.get("destination")
+            if dest in self.destinations:
+                self._start_mission(self.robots[bot], dest)
+        elif cmd == "return_to_dock" and bot in self.robots:
+            self._initiate_return_to_dock(self.robots[bot], reason="Manual return to dock")
+        elif cmd == "stop_bot" and bot in self.robots:
             rb = self.robots[bot]
-            rb.soc = 19.0
-            self._push_alert(bot, f"Manual low-battery drill triggered (SoC={rb.soc:.1f}%)", "WARN")
+            self._cancel_nav(rb)
+            self._drive_cmd(rb, 0.0, 0.0)
+            rb.route_queue = []
+            rb.planned_coords = []
+            if rb.state not in ("DOCKED_IDLE", "CHARGING"):
+                rb.state = "ARRIVED"
+                rb.state_enter_t = time.monotonic()
+            self._push_alert(bot, "Mission paused/stopped by operator.", "WARN")
+        elif cmd == "force_low_battery" and bot in self.robots:
+            rb = self.robots[bot]
+            rb.soc = 18.0
+            self._push_alert(bot, f"Low-battery test injected (SoC={rb.soc:.0f}%).", "WARN")
+            if rb.state in ("NAVIGATING", "ARRIVED"):
+                self._initiate_return_to_dock(rb, reason="Low battery (<20%)")
         elif cmd == "thermal_anomaly" and bot in self.robots:
             rb = self.robots[bot]
             rb.thermal_alert = True
-            rb.temp_c = 59.5
-            rb.soc = min(rb.soc, 22.0)
-            self._push_alert(bot, "Thermal anomaly detected (59.5°C)! Routing to charger.", "ERROR")
-        elif cmd == "send_goal" and bot in self.robots:
-            wp_name = data.get("waypoint")
-            if wp_name in WAYPOINTS:
-                rb = self.robots[bot]
-                if rb.state in ("PATROL", "INIT"):
-                    x, y, yaw = WAYPOINTS[wp_name]
-                    self._cancel_nav(rb)
-                    rb.state = "PATROL"
-                    rb.target_name = wp_name
-                    rb.target_x, rb.target_y = x, y
-                    self._send_nav_goal(rb, x, y, yaw)
-                    self._push_alert(bot, f"Dispatched to {wp_name}", "INFO")
+            rb.temp_c = 58.5
+            self._push_alert(bot, "Thermal anomaly (58.5°C)! Emergency return to dock.", "ERROR")
+            if rb.state in ("NAVIGATING", "ARRIVED"):
+                self._initiate_return_to_dock(rb, reason="Thermal protection")
         elif cmd == "reset_batteries":
-            for idx, (ns, rb) in enumerate(self.robots.items()):
-                rb.soc = [82.0, 74.0, 91.0][idx]
-                rb.temp_c = 29.5
+            for ns, rb in self.robots.items():
+                rb.soc = 100.0
+                rb.temp_c = 28.0
                 rb.thermal_alert = False
-            self._push_alert("SYSTEM", "Battery states & thermal alerts reset.", "INFO")
+                rb.dist_traveled_m = 0.0
+            self._push_alert("SYSTEM", "All EV battery packs & alerts reset to 100%.", "INFO")
 
-    def _recommend_dock(self, rb: RobotState) -> Optional[ChargingDock]:
-        best_dock = None
+    def _start_mission(self, rb: RobotState, dest_id: str):
+        if not self.nav_clients[rb.ns].server_is_ready():
+            self._push_alert(rb.ns, "Nav2 stack still initializing, please retry in 2 seconds.", "WARN")
+            return
+
+        self._cancel_nav(rb)
+        rb.mission_dest = dest_id
+        rb.trail = [[round(rb.x, 2), round(rb.y, 2)]]
+        rb.last_trail_x, rb.last_trail_y = rb.x, rb.y
+
+        # Check if currently inside a dock
+        in_dock_id = self._inside_any_dock(rb)
+        if in_dock_id:
+            start_node = self.docks[in_dock_id].pre_node
+            route = self._shortest_path(start_node, dest_id)
+            rb.assigned_dock = in_dock_id
+            rb.route_queue = route
+            rb.planned_coords = [[round(rb.x, 2), round(rb.y, 2)]] + [
+                self.nodes[n] for n in route
+            ]
+            rb.state = "UNDOCKING"
+            rb.state_enter_t = time.monotonic()
+            rb.target_name = f"Undocking -> {self.destinations[dest_id]['label']}"
+            rb.target_x, rb.target_y = self.nodes[start_node]
+            self._push_alert(
+                rb.ns,
+                f"Mission started: {rb.label} -> {self.destinations[dest_id]['label']} ({len(route)} road hops).",
+                "INFO",
+            )
+        else:
+            self._release_dock(rb)
+            start_node = self._nearest_node(rb.x, rb.y)
+            route = self._shortest_path(start_node, dest_id)
+            rb.route_queue = route
+            rb.planned_coords = [[round(rb.x, 2), round(rb.y, 2)]] + [
+                self.nodes[n] for n in route
+            ]
+            rb.state = "NAVIGATING"
+            rb.state_enter_t = time.monotonic()
+            self._send_next_hop(rb)
+            self._push_alert(
+                rb.ns,
+                f"Mission updated: {rb.label} -> {self.destinations[dest_id]['label']}.",
+                "INFO",
+            )
+
+    def _inside_any_dock(self, rb: RobotState) -> Optional[str]:
+        for did, d in self.docks.items():
+            if math.hypot(rb.x - d.dock_x, rb.y - d.dock_y) <= 1.2:
+                return did
+        return None
+
+    def _recommend_dock(self, rb: RobotState) -> ChargingDock:
+        # Prefer home dock if free, else pick lowest drive_eta + queue_wait
+        home = self.docks[rb.home_dock]
+        if home.status == "FREE" or home.occupant == rb.ns:
+            return home
+
+        best_dock = home
         best_score = float("inf")
         for dock in self.docks.values():
             if dock.occupant == rb.ns:
                 return dock
             dist = math.hypot(rb.x - dock.pre_x, rb.y - dock.pre_y)
-            drive_eta = dist / 1.1
+            drive_eta = dist / 1.05
             wait_eta = 0.0
-            if dock.status == "CHARGING" and dock.occupant in self.robots:
+            if dock.status in ("OCCUPIED", "RESERVED"):
+                wait_eta = 60.0
+            elif dock.status == "CHARGING" and dock.occupant in self.robots:
                 occ = self.robots[dock.occupant]
-                wait_eta = max(2.0, (self.full_soc - occ.soc) / max(self.charge_rate, 0.5))
-            elif dock.status == "RESERVED":
-                wait_eta = 18.0
-            wait_eta += len(dock.queue) * 15.0
+                wait_eta = max(4.0, (self.full_soc - occ.soc) / max(self.charge_rate, 0.5))
             score = drive_eta + wait_eta
             if score < best_score:
                 best_score = score
                 best_dock = dock
         return best_dock
 
-    def _estimate_dock_wait(self, dock: ChargingDock) -> float:
-        wait = 0.0
-        if dock.status == "CHARGING" and dock.occupant in self.robots:
-            occ = self.robots[dock.occupant]
-            wait = max(1.0, (self.full_soc - occ.soc) / max(self.charge_rate, 0.5))
-        elif dock.status == "RESERVED":
-            wait = 14.0
-        return round(wait + len(dock.queue) * 12.0, 1)
+    def _initiate_return_to_dock(self, rb: RobotState, reason: str):
+        in_dock = self._inside_any_dock(rb)
+        if in_dock and rb.state in ("DOCKED_IDLE", "CHARGING"):
+            return
+
+        self._cancel_nav(rb)
+        dock = self._recommend_dock(rb)
+        rb.assigned_dock = dock.dock_id
+        if dock.status == "FREE":
+            dock.status = "RESERVED"
+            dock.occupant = rb.ns
+
+        start_node = self._nearest_node(rb.x, rb.y)
+        route = self._shortest_path(start_node, dock.pre_node)
+        if len(route) > 1 and math.hypot(rb.x - self.nodes[route[0]][0], rb.y - self.nodes[route[0]][1]) < 1.5:
+            route.pop(0)
+        rb.route_queue = route
+        rb.planned_coords = (
+            [[round(rb.x, 2), round(rb.y, 2)]]
+            + [self.nodes[n] for n in route]
+            + [[dock.dock_x, dock.dock_y]]
+        )
+        rb.state = "RETURNING_TO_DOCK"
+        rb.state_enter_t = time.monotonic()
+        self._send_next_hop(rb)
+        self._push_alert(rb.ns, f"{reason} -> Returning to {dock.label}.", "INFO")
+
+    def _send_next_hop(self, rb: RobotState):
+        if not rb.route_queue:
+            return
+        node_name = rb.route_queue[0]
+        tx, ty = self.nodes[node_name]
+
+        if len(rb.route_queue) > 1:
+            nx, ny = self.nodes[rb.route_queue[1]]
+            yaw = math.atan2(ny - ty, nx - tx)
+        elif rb.state == "NAVIGATING" and rb.mission_dest in self.destinations:
+            yaw = self.destinations[rb.mission_dest]["yaw"]
+        elif rb.state == "RETURNING_TO_DOCK" and rb.assigned_dock:
+            yaw = self.docks[rb.assigned_dock].dock_yaw
+        else:
+            yaw = math.atan2(ty - rb.y, tx - rb.x)
+
+        rb.target_name = node_name
+        rb.target_x, rb.target_y = tx, ty
+        self._send_nav_goal(rb, tx, ty, yaw)
 
     def _send_nav_goal(self, rb: RobotState, x: float, y: float, yaw: float):
         client = self.nav_clients[rb.ns]
@@ -303,19 +470,33 @@ class FleetChargingManager(Node):
         if status in (GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_CANCELING):
             return
 
-        if rb.state == "GOING_TO_DOCK" and rb.assigned_dock:
-            dock = self.docks[rb.assigned_dock]
-            dist_pre = math.hypot(rb.x - dock.pre_x, rb.y - dock.pre_y)
-            if status == GoalStatus.STATUS_SUCCEEDED or dist_pre < 1.2:
+        if rb.state in ("NAVIGATING", "RETURNING_TO_DOCK"):
+            if status == GoalStatus.STATUS_SUCCEEDED:
+                self._advance_route_hop(rb)
+            else:
+                # Re-send hop once cleanly if transient Nav2 abort
+                self._send_next_hop(rb)
+
+    def _advance_route_hop(self, rb: RobotState):
+        if rb.route_queue:
+            rb.route_queue.pop(0)
+        if rb.route_queue:
+            self._send_next_hop(rb)
+        else:
+            self._cancel_nav(rb)
+            self._drive_cmd(rb, 0.0, 0.0)
+            if rb.state == "NAVIGATING":
+                rb.state = "ARRIVED"
+                rb.state_enter_t = time.monotonic()
+                dest_label = self.destinations.get(rb.mission_dest, {}).get("label", rb.mission_dest)
+                rb.target_name = f"Arrived: {dest_label}"
+                self._push_alert(rb.ns, f"Arrived at {dest_label}! Returning to EV dock shortly.", "INFO")
+            elif rb.state == "RETURNING_TO_DOCK" and rb.assigned_dock:
+                dock = self.docks[rb.assigned_dock]
                 rb.state = "DOCKING"
                 rb.state_enter_t = time.monotonic()
-                self._push_alert(rb.ns, f"Reached {dock.label} pre-dock bay. Aligning...", "INFO")
-            else:
-                self._send_nav_goal(rb, dock.pre_x, dock.pre_y, dock.dock_yaw)
-        elif rb.state == "PATROL" and status == GoalStatus.STATUS_SUCCEEDED:
-            route = PATROL_ROUTES[rb.ns]
-            rb.patrol_idx = (rb.patrol_idx + 1) % len(route)
-            self._dispatch_next_patrol(rb)
+                rb.target_name = f"Aligning into {dock.label}"
+                self._push_alert(rb.ns, f"Reached {dock.label} bay entrance. Docking...", "INFO")
 
     def _cancel_nav(self, rb: RobotState):
         rb.goal_seq += 1
@@ -327,22 +508,12 @@ class FleetChargingManager(Node):
         rb.nav_active = False
         rb.nav_goal_handle = None
 
-    def _dispatch_next_patrol(self, rb: RobotState):
-        route = PATROL_ROUTES[rb.ns]
-        wp_name = route[rb.patrol_idx]
-        x, y, yaw = WAYPOINTS[wp_name]
-        rb.target_name = wp_name
-        rb.target_x, rb.target_y = x, y
-        self._send_nav_goal(rb, x, y, yaw)
-
     def _release_dock(self, rb: RobotState):
         if rb.assigned_dock and rb.assigned_dock in self.docks:
             dock = self.docks[rb.assigned_dock]
             if dock.occupant == rb.ns:
                 dock.occupant = None
                 dock.status = "FREE"
-            if rb.ns in dock.queue:
-                dock.queue.remove(rb.ns)
         rb.assigned_dock = None
 
     def _drive_cmd(self, rb: RobotState, v: float, w: float):
@@ -356,123 +527,127 @@ class FleetChargingManager(Node):
         dt = max(0.02, min(0.5, now - self.last_tick_t))
         self.last_tick_t = now
 
-        if now - self.start_wall_t < self.startup_delay:
-            return
-
         for ns, rb in self.robots.items():
-            if not rb.nav_ready:
-                if self.nav_clients[ns].server_is_ready():
-                    rb.nav_ready = True
-                    rb.state = "PATROL"
-                    self._dispatch_next_patrol(rb)
-                continue
+            if not rb.nav_ready and self.nav_clients[ns].server_is_ready():
+                rb.nav_ready = True
 
-            # Update Simulated EV Battery BMS
-            speed_mag = abs(rb.vx)
-            if rb.state == "CHARGING":
-                rb.soc = min(100.0, rb.soc + self.charge_rate * dt)
-                rb.current = 18.5
-                target_temp = 58.0 if rb.thermal_alert else 34.5
-                rb.temp_c += (target_temp - rb.temp_c) * 0.08
+            # 1. Accurate distance-based Battery SoC update
+            step_dist = math.hypot(rb.x - rb.prev_bat_x, rb.y - rb.prev_bat_y)
+            rb.prev_bat_x, rb.prev_bat_y = rb.x, rb.y
+            rb.dist_traveled_m += step_dist
+
+            if rb.state == "DOCKED_IDLE":
+                rb.current = 0.0
+                target_temp = 58.0 if rb.thermal_alert else 28.0
+                rb.temp_c += (target_temp - rb.temp_c) * 0.05
+            elif rb.state == "CHARGING":
+                # Strict guard: only charge if physically inside the dock pad
+                dock = self.docks[rb.assigned_dock] if rb.assigned_dock else None
+                if dock and math.hypot(rb.x - dock.dock_x, rb.y - dock.dock_y) <= 0.65:
+                    rb.soc = min(self.full_soc, rb.soc + self.charge_rate * dt)
+                    rb.current = 18.5
+                    rb.temp_c += (33.5 - rb.temp_c) * 0.08
+                else:
+                    rb.state = "RETURNING_TO_DOCK"
             else:
-                drain = (self.base_drain + self.drive_drain * speed_mag) * dt
+                drain = step_dist * self.drain_per_m + self.avionics_drain * dt
                 rb.soc = max(0.0, rb.soc - drain)
-                rb.current = -(2.1 + 6.5 * speed_mag)
-                target_temp = 59.0 if rb.thermal_alert else (29.0 + 3.5 * speed_mag)
+                rb.current = round(-(1.8 + 7.2 * min(1.5, abs(rb.vx))), 1)
+                target_temp = 58.5 if rb.thermal_alert else (29.0 + 3.0 * min(1.5, abs(rb.vx)))
                 rb.temp_c += (target_temp - rb.temp_c) * 0.05
 
-            rb.voltage = round(21.4 + 4.8 * (rb.soc / 100.0) + (0.45 if rb.state == "CHARGING" else -0.15 * speed_mag), 2)
+            rb.voltage = round(
+                21.6 + 4.6 * (rb.soc / 100.0) + (0.45 if rb.state == "CHARGING" else (-0.15 if abs(rb.vx) > 0.1 else 0.0)),
+                2,
+            )
             self._publish_battery_msg(rb)
 
-            # Check low-battery / thermal emergency trigger
-            if rb.state == "PATROL" and (rb.soc <= self.low_soc or rb.thermal_alert):
-                dock = self._recommend_dock(rb)
-                if dock is not None:
-                    self._cancel_nav(rb)
-                    rb.assigned_dock = dock.dock_id
-                    rb.target_name = dock.label
-                    rb.target_x, rb.target_y = dock.pre_x, dock.pre_y
-                    if dock.status == "FREE":
-                        dock.status = "RESERVED"
-                        dock.occupant = rb.ns
-                    else:
-                        if rb.ns not in dock.queue:
-                            dock.queue.append(rb.ns)
-                    rb.state = "GOING_TO_DOCK"
-                    rb.state_enter_t = now
-                    self._send_nav_goal(rb, dock.pre_x, dock.pre_y, dock.dock_yaw)
-                    self._push_alert(
-                        rb.ns,
-                        f"Low battery ({rb.soc:.0f}%) -> Allocated {dock.label} (est wait {self._estimate_dock_wait(dock):.0f}s)",
-                        "WARN",
-                    )
+            # 2. Emergency low-battery / thermal protection during active mission
+            if rb.state == "NAVIGATING" and (rb.soc <= self.low_soc or rb.thermal_alert):
+                self._initiate_return_to_dock(
+                    rb, reason=f"Low battery ({rb.soc:.0f}%)" if rb.soc <= self.low_soc else "Thermal alert"
+                )
+                continue
+
+            # 3. State machine transitions
+            if rb.state == "DOCKED_IDLE":
+                self._drive_cmd(rb, 0.0, 0.0)
+
+            elif rb.state == "UNDOCKING":
+                dock = self.docks[rb.assigned_dock] if rb.assigned_dock else None
+                if dock is None:
+                    rb.state = "NAVIGATING"
+                    self._send_next_hop(rb)
                     continue
-
-            # Handle docking state machine
-            if rb.state == "GOING_TO_DOCK" and rb.assigned_dock:
-                dock = self.docks[rb.assigned_dock]
-                # Promote from queue if dock became free
-                if dock.status == "FREE":
-                    dock.status = "RESERVED"
-                    dock.occupant = rb.ns
-                    if rb.ns in dock.queue:
-                        dock.queue.remove(rb.ns)
-                dist_pre = math.hypot(rb.x - dock.pre_x, rb.y - dock.pre_y)
-                if dist_pre < 0.85 and (dock.occupant == rb.ns or dock.status == "FREE"):
-                    self._cancel_nav(rb)
-                    dock.status = "RESERVED"
-                    dock.occupant = rb.ns
-                    rb.state = "DOCKING"
+                dist_from_dock = math.hypot(rb.x - dock.dock_x, rb.y - dock.dock_y)
+                dist_to_pre = math.hypot(rb.x - dock.pre_x, rb.y - dock.pre_y)
+                if dist_from_dock >= 8.5 or dist_to_pre <= 1.2 or (now - rb.state_enter_t > 16.0):
+                    self._drive_cmd(rb, 0.0, 0.0)
+                    self._release_dock(rb)
+                    rb.state = "NAVIGATING"
                     rb.state_enter_t = now
-                elif not rb.nav_active and now - rb.last_goal_sent_t > 3.0:
-                    self._send_nav_goal(rb, dock.pre_x, dock.pre_y, dock.dock_yaw)
+                    self._send_next_hop(rb)
+                else:
+                    self._drive_cmd(rb, -0.60, 0.0)
 
-            elif rb.state == "DOCKING" and rb.assigned_dock:
-                dock = self.docks[rb.assigned_dock]
+            elif rb.state in ("NAVIGATING", "RETURNING_TO_DOCK"):
+                if rb.route_queue:
+                    nx, ny = self.nodes[rb.route_queue[0]]
+                    d_hop = math.hypot(rb.x - nx, rb.y - ny)
+                    is_last = len(rb.route_queue) == 1
+                    thresh = 0.75 if is_last else 1.35
+                    if d_hop <= thresh:
+                        self._advance_route_hop(rb)
+                    elif not rb.nav_active and (now - rb.last_goal_sent_t > 3.0):
+                        self._send_next_hop(rb)
+
+            elif rb.state == "ARRIVED":
+                self._drive_cmd(rb, 0.0, 0.0)
+                if now - rb.state_enter_t >= 3.0:
+                    self._initiate_return_to_dock(rb, reason="Task completed")
+
+            elif rb.state == "DOCKING":
+                dock = self.docks.get(rb.assigned_dock)
+                if not dock:
+                    rb.state = "DOCKED_IDLE"
+                    continue
                 dx = dock.dock_x - rb.x
                 dy = dock.dock_y - rb.y
                 dist = math.hypot(dx, dy)
-                if dist < 0.30:
+                if dist <= 0.45:
                     self._drive_cmd(rb, 0.0, 0.0)
                     dock.status = "CHARGING"
                     dock.occupant = rb.ns
                     rb.state = "CHARGING"
                     rb.thermal_alert = False
+                    rb.planned_coords = []
+                    rb.target_name = dock.label
                     rb.state_enter_t = now
-                    self._push_alert(rb.ns, f"Docked at {dock.label}. Fast charging active!", "INFO")
-                elif now - rb.state_enter_t > 20.0:
+                    self._push_alert(rb.ns, f"Docked at {dock.label} (dist={dist:.2f}m). Charging active!", "INFO")
+                elif dist > 14.0 or (now - rb.state_enter_t > 32.0):
+                    # Real fallback: never fake charging far from dock — re-route via Nav2 back to pre_dock!
                     self._drive_cmd(rb, 0.0, 0.0)
-                    dock.status = "CHARGING"
-                    dock.occupant = rb.ns
-                    rb.state = "CHARGING"
-                    rb.state_enter_t = now
+                    self._push_alert(rb.ns, f"Re-aligning approach to {dock.label}...", "WARN")
+                    self._initiate_return_to_dock(rb, reason="Re-aligning dock approach")
                 else:
                     desired_yaw = math.atan2(dy, dx)
                     err = wrap_angle(desired_yaw - rb.yaw)
-                    v = 0.0 if abs(err) > 0.45 else min(0.45, max(0.15, 0.5 * dist))
-                    w = max(-0.9, min(0.9, 1.8 * err))
+                    v = 0.0 if abs(err) > 0.35 else min(0.50, max(0.18, 0.45 * dist))
+                    w = max(-1.0, min(1.0, 2.0 * err))
                     self._drive_cmd(rb, v, w)
 
             elif rb.state == "CHARGING":
                 self._drive_cmd(rb, 0.0, 0.0)
+                dock = self.docks.get(rb.assigned_dock)
                 if rb.soc >= self.full_soc:
-                    rb.state = "UNDOCKING"
-                    rb.state_enter_t = now
-                    self._push_alert(rb.ns, f"Charged to {rb.soc:.0f}%. Undocking & resuming patrol.", "INFO")
-
-            elif rb.state == "UNDOCKING":
-                # Reverse cleanly back to pre_dock area for 2.5 seconds
-                if now - rb.state_enter_t < 2.8:
-                    self._drive_cmd(rb, -0.55, 0.0)
-                else:
-                    self._drive_cmd(rb, 0.0, 0.0)
-                    self._release_dock(rb)
-                    rb.state = "PATROL"
-                    self._dispatch_next_patrol(rb)
-
-            elif rb.state == "PATROL":
-                if not rb.nav_active and now - rb.last_goal_sent_t > 4.0:
-                    self._dispatch_next_patrol(rb)
+                    rb.soc = 100.0
+                    rb.state = "DOCKED_IDLE"
+                    rb.planned_coords = []
+                    if dock:
+                        dock.status = "OCCUPIED"
+                        dock.occupant = rb.ns
+                        rb.target_name = f"{dock.label} (Ready)"
+                    self._push_alert(rb.ns, f"Charged to 100%. Standing by at {dock.label if dock else 'dock'}.", "INFO")
 
     def _publish_battery_msg(self, rb: RobotState):
         msg = BatteryState()
@@ -485,7 +660,11 @@ class FleetChargingManager(Node):
         msg.power_supply_status = (
             BatteryState.POWER_SUPPLY_STATUS_CHARGING
             if rb.state == "CHARGING"
-            else BatteryState.POWER_SUPPLY_STATUS_DISCHARGING
+            else (
+                BatteryState.POWER_SUPPLY_STATUS_FULL
+                if rb.state == "DOCKED_IDLE" and rb.soc >= 99.5
+                else BatteryState.POWER_SUPPLY_STATUS_DISCHARGING
+            )
         )
         msg.power_supply_health = (
             BatteryState.POWER_SUPPLY_HEALTH_OVERHEAT
@@ -497,6 +676,10 @@ class FleetChargingManager(Node):
     def _publish_telemetry(self):
         payload = {
             "timestamp": time.strftime("%H:%M:%S"),
+            "buildings": self.campus_cfg["buildings"],
+            "road_nodes": self.nodes,
+            "road_edges": self.campus_cfg["edges"],
+            "destinations": self.campus_cfg["destinations"],
             "robots": {
                 ns: {
                     "ns": ns,
@@ -506,6 +689,7 @@ class FleetChargingManager(Node):
                     "y": round(rb.y, 2),
                     "yaw": round(rb.yaw, 2),
                     "speed": round(abs(rb.vx), 2),
+                    "dist_m": round(rb.dist_traveled_m, 1),
                     "soc": round(rb.soc, 1),
                     "voltage": rb.voltage,
                     "current": round(rb.current, 1),
@@ -513,10 +697,12 @@ class FleetChargingManager(Node):
                     "soh": rb.soh,
                     "state": rb.state,
                     "thermal_alert": rb.thermal_alert,
+                    "mission_dest": rb.mission_dest,
                     "target_name": rb.target_name,
                     "target_x": round(rb.target_x, 2),
                     "target_y": round(rb.target_y, 2),
                     "assigned_dock": rb.assigned_dock,
+                    "planned_coords": rb.planned_coords,
                     "trail": rb.trail,
                 }
                 for ns, rb in self.robots.items()
@@ -529,12 +715,9 @@ class FleetChargingManager(Node):
                     "y": d.dock_y,
                     "status": d.status,
                     "occupant": d.occupant,
-                    "queue": d.queue,
-                    "est_wait_s": self._estimate_dock_wait(d),
                 }
                 for did, d in self.docks.items()
             },
-            "waypoints": {k: [v[0], v[1]] for k, v in WAYPOINTS.items()},
             "alerts": self.alerts,
         }
         msg = String()

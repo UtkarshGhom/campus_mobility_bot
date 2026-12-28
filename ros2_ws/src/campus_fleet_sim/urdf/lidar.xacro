@@ -8,12 +8,12 @@
     </inertial>
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.015" length="0.13"/></geometry>
+      <geometry><cylinder radius="0.015" length="0.28"/></geometry>
       <material name="deep_black"/>
     </visual>
   </link>
   <joint name="J_LIDAR_MAST" type="fixed">
-    <origin xyz="0.095 0.0 0.175" rpy="0 0 0"/>
+    <origin xyz="0.095 0.0 0.25" rpy="0 0 0"/>
     <parent link="base_link"/>
     <child link="LIDAR_MAST"/>
   </joint>
@@ -35,9 +35,9 @@
     </collision>
   </link>
 
-  <!-- Mounted at z=0.25 above base_link (~0.29m above ground) to clear 0.23m campus road kerbs -->
+  <!-- Mounted at z=0.42 above base_link (~0.46m above ground) to cleanly clear 0.23-0.30m visual kerbs -->
   <joint name="J_LIDAR" type="fixed">
-    <origin xyz="0.095 0.0 0.25" rpy="0 0 0"/>
+    <origin xyz="0.095 0.0 0.42" rpy="0 0 0"/>
     <parent link="base_link"/>
     <child link="LIDAR"/>
   </joint>

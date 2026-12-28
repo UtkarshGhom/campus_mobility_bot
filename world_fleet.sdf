@@ -42,70 +42,73 @@
     <!-- Smart Campus Digital Twin -->
     <include><uri>model://ait_campus</uri></include>
 
-    <!-- 3 Smart EV Charging Docking Stations -->
+    <!-- 3 Smart EV Charging Docking Stations (Bots spawn docked here) -->
+    <!-- Dock 1: SW Gate Charger, entrance faces North (-18, -88) -->
     <include>
       <uri>model://ev_charging_station</uri>
       <name>ev_dock_1</name>
-      <pose>-22.0 -95.0 0.0 0 0 3.1416</pose>
+      <pose>-18.0 -95.0 0.0 0 0 -1.5708</pose>
     </include>
+    <!-- Dock 2: SE Gate Charger, entrance faces North (18, -88) -->
     <include>
       <uri>model://ev_charging_station</uri>
       <name>ev_dock_2</name>
-      <pose>26.0 -72.0 0.0 0 0 0.0</pose>
+      <pose>18.0 -95.0 0.0 0 0 -1.5708</pose>
     </include>
+    <!-- Dock 3: Central Plaza West Charger, entrance faces South (-42, -61.5) -->
     <include>
       <uri>model://ev_charging_station</uri>
       <name>ev_dock_3</name>
-      <pose>-36.0 64.0 0.0 0 0 1.5708</pose>
+      <pose>-42.0 -55.0 0.0 0 0 1.5708</pose>
     </include>
 
-    <!-- Campus Sign Boards (YOLOv8 Classes) -->
-    <include>
-      <uri>model://campus_sign_forward</uri>
-      <name>sign_forward_avenue</name>
-      <pose>2.4 -99.0 0.0 0 0 3.1416</pose>
-    </include>
+    <!-- Campus Sign Boards along verified asphalt road shoulders -->
     <include>
       <uri>model://campus_sign_stop</uri>
-      <name>sign_stop_plaza</name>
-      <pose>-2.4 -68.0 0.0 0 0 3.1416</pose>
+      <name>sign_stop_avenue</name>
+      <pose>4.2 -77.0 0.0 0 0 2.95</pose>
+    </include>
+    <include>
+      <uri>model://campus_sign_goal</uri>
+      <name>sign_goal_admin</name>
+      <pose>2.8 -59.5 0.0 0 0 3.1416</pose>
     </include>
     <include>
       <uri>model://campus_sign_left</uri>
       <name>sign_left_plaza_sw</name>
-      <pose>-25.0 -62.0 0.0 0 0 -1.5708</pose>
+      <pose>-12.0 -59.5 0.0 0 0 -1.5708</pose>
     </include>
     <include>
       <uri>model://campus_sign_right</uri>
       <name>sign_right_plaza_se</name>
-      <pose>27.0 -60.0 0.0 0 0 1.5708</pose>
+      <pose>16.0 -59.5 0.0 0 0 1.5708</pose>
     </include>
     <include>
-      <uri>model://campus_sign_goal</uri>
-      <name>sign_goal_north_hub</name>
-      <pose>-39.0 66.0 0.0 0 0 1.5708</pose>
+      <uri>model://campus_sign_forward</uri>
+      <name>sign_forward_east</name>
+      <pose>46.8 -25.0 0.0 0 0 3.1416</pose>
     </include>
 
-    <!-- ArUco Checkpoint Boards (IDs 24-27) -->
+    <!-- ArUco Checkpoint Boards (IDs 24-27) clearly visible along routes -->
     <include>
       <uri>model://aruco_checkpoint_24</uri>
       <name>aruco_gate_24</name>
-      <pose>-2.4 -99.0 0.0 0 0 3.1416</pose>
+      <pose>-4.6 -76.0 0.0 0 0 0.25</pose>
     </include>
     <include>
       <uri>model://aruco_checkpoint_25</uri>
       <name>aruco_dock1_25</name>
-      <pose>-20.5 -92.5 0.0 0 0 -1.5708</pose>
+      <pose>-16.0 -91.5 0.0 0 0 0.20</pose>
     </include>
     <include>
       <uri>model://aruco_checkpoint_26</uri>
       <name>aruco_dock2_26</name>
-      <pose>24.5 -69.5 0.0 0 0 1.5708</pose>
+      <pose>16.0 -91.5 0.0 0 0 -0.20</pose>
     </include>
     <include>
       <uri>model://aruco_checkpoint_27</uri>
       <name>aruco_dock3_27</name>
-      <pose>-33.5 62.5 0.0 0 0 3.1416</pose>
+      <pose>-42.0 -66.0 0.0 0 0 0.0</pose>
     </include>
 
     <gui fullscreen="false">
@@ -118,7 +121,7 @@
         <scene>scene</scene>
         <ambient_light>0.65 0.65 0.65</ambient_light>
         <background_color>0.66 0.78 0.9</background_color>
-        <camera_pose>0 -150 55 0 0.45 1.5708</camera_pose>
+        <camera_pose>0 -138 42 0 0.50 1.5708</camera_pose>
         <camera_clip><near>0.2</near><far>3000</far></camera_clip>
         <sky/>
       </plugin>

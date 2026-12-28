@@ -1,15 +1,13 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
-  <xacro:property name="wheel_separation" value="0.2885"/>
+  <xacro:property name="wheel_separation" value="0.22742"/>
   <xacro:property name="wheel_radius" value="0.065"/>
 
   <gazebo>
     <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
       <odom_publisher_frequency>50</odom_publisher_frequency>
-      <left_joint>J_TR_LF</left_joint>
-      <left_joint>J_TR_LR</left_joint>
-      <right_joint>J_TR_RF</right_joint>
-      <right_joint>J_TR_RR</right_joint>
+      <left_joint>J_drive_left</left_joint>
+      <right_joint>J_drive_right</right_joint>
 
       <wheel_separation>${wheel_separation}</wheel_separation>
       <wheel_radius>${wheel_radius}</wheel_radius>
@@ -18,19 +16,26 @@
       <max_linear_acceleration>2.0</max_linear_acceleration>
 
       <topic>/${ns}/cmd_vel</topic>
-      <publish_odom>true</publish_odom>
-      <publish_odom_tf>true</publish_odom_tf>
+      <publish_odom>false</publish_odom>
+      <publish_odom_tf>false</publish_odom_tf>
       <publish_wheel_tf>false</publish_wheel_tf>
+    </plugin>
 
-      <tf_topic>/${ns}/odom_tf</tf_topic>
+    <!-- Exact Gazebo world-space odometry/localization (eliminates skid/turn drift) -->
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>map</odom_frame>
+      <robot_base_frame>${ns}/base_link</robot_base_frame>
       <odom_topic>/${ns}/odom</odom_topic>
-      <frame_id>${ns}/odom</frame_id>
-      <child_frame_id>${ns}/base_link</child_frame_id>
+      <tf_topic>/${ns}/odom_tf</tf_topic>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <dimensions>2</dimensions>
     </plugin>
 
     <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
       <update_rate>50</update_rate>
       <topic>/${ns}/joint_states</topic>
+      <joint_name>J_drive_left</joint_name>
+      <joint_name>J_drive_right</joint_name>
       <joint_name>J_TR_LF</joint_name>
       <joint_name>J_TR_LR</joint_name>
       <joint_name>J_TR_RF</joint_name>
