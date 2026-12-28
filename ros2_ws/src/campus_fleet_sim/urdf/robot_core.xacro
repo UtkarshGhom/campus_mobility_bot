@@ -55,6 +55,16 @@
       <geometry><box size="0.24 0.18 0.025"/></geometry>
       <material name="accent_color"/>
     </visual>
+    <!-- Tall EV pod silhouette (r<=0.192m from own LiDAR < 0.22m min-range; visible to peer LiDARs @ z=0.42m) -->
+    <visual name="ev_sensor_pod_vis">
+      <origin xyz="0.02 0 0.165" rpy="0 0 0"/>
+      <geometry><box size="0.16 0.16 0.30"/></geometry>
+      <material name="accent_color"/>
+    </visual>
+    <collision name="ev_sensor_pod_col">
+      <origin xyz="0.02 0 0.165" rpy="0 0 0"/>
+      <geometry><box size="0.16 0.16 0.30"/></geometry>
+    </collision>
   </link>
   <joint name="J_ev_beacon" type="fixed">
     <origin xyz="-0.02 0 0.125" rpy="0 0 0"/>

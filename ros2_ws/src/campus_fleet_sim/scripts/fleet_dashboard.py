@@ -6,6 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import numpy as np
 import rclpy
 from PIL import Image
 from rclpy.node import Node
@@ -19,147 +20,267 @@ HTML_PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>Smart Campus EV Fleet &amp; Digital Twin — Team ?</title>
+<title>Smart Campus EV Fleet &amp; Coordination Digital Twin — Team ?</title>
 <style>
-  :root { --bg: #0b111b; --card: #131c2b; --border: #23324a; --text: #e6edf7; --muted: #8fa3bf; }
-  * { box-sizing: border-box; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
-  body { margin: 0; background: var(--bg); color: var(--text); padding: 12px; }
-  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding: 10px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; }
-  h1 { font-size: 17px; margin: 0; }
-  .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #16324f; color: #58b4ff; }
-  .grid { display: grid; grid-template-columns: 1.08fr 1fr; gap: 12px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 11px; margin-bottom: 10px; }
-  .card h2 { font-size: 12px; margin: 0 0 8px 0; color: #9ec5fe; text-transform: uppercase; letter-spacing: 0.05em; display: flex; justify-content: space-between; align-items: center; }
-  canvas { width: 100%; border-radius: 8px; border: 1px solid var(--border); display: block; }
-  #mapCanvas { background: #fff; }
-  #lidarCanvas { background: #070d16; }
-  .dispatch-row { display: grid; grid-template-columns: 115px 1fr auto auto auto; gap: 6px; align-items: center; margin-bottom: 7px; font-size: 12px; }
-  select { background: #0f1724; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
-  button { background: #2563eb; color: white; border: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 11px; font-weight: 600; }
-  button.sec { background: #334155; }
-  button.warn { background: #b45309; }
-  button.danger { background: #b91c1c; }
-  button.active-tab { background: #0284c7; outline: 2px solid #7dd3fc; }
-  button:hover { opacity: 0.92; }
-  .bots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .bot-card { background: #0f1724; border: 1px solid var(--border); border-radius: 8px; padding: 9px; }
-  .bot-title { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 12px; margin-bottom: 5px; }
-  .bar-bg { width: 100%; height: 8px; background: #1f2b3d; border-radius: 99px; overflow: hidden; margin: 5px 0; }
+  :root {
+    --bg: #f1f5f9;
+    --card: #ffffff;
+    --surface: #f8fafc;
+    --border: #cbd5e1;
+    --border-soft: #e2e8f0;
+    --text: #0f172a;
+    --muted: #475569;
+    --navy: #003087;
+    --blue: #2563eb;
+    --green: #16a34a;
+    --amber: #d97706;
+    --red: #dc2626;
+  }
+  * { box-sizing: border-box; font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  html, body { height: 100vh; width: 100vw; margin: 0; overflow: hidden; background: var(--bg); color: var(--text); }
+  body { display: flex; flex-direction: column; padding: 8px 10px; gap: 8px; }
+
+  header {
+    height: 44px; flex-shrink: 0;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 0 14px; background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; box-shadow: 0 1px 3px rgba(15,23,42,0.06);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-logo {
+    width: 26px; height: 26px; border-radius: 7px; background: var(--navy); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px;
+  }
+  h1 { font-size: 13.5px; font-weight: 700; margin: 0; color: var(--navy); letter-spacing: -0.01em; white-space: nowrap; }
+  .team-pill {
+    padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap;
+    background: #dbeafe; color: var(--navy); border: 1px solid #93c5fd;
+  }
+  .kpi-strip { display: flex; align-items: center; gap: 6px; font-size: 10.5px; flex-wrap: nowrap; }
+  .kpi { background: var(--surface); border: 1px solid var(--border-soft); border-radius: 999px; padding: 3px 9px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .kpi b { color: var(--text); }
+  .kpi.ok { background: #dcfce7; border-color: #86efac; color: #166534; }
+
+  .workspace {
+    flex: 1; min-height: 0;
+    display: grid; grid-template-columns: 292px minmax(0, 1fr) 392px; gap: 8px;
+  }
+  .col { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 10px; box-shadow: 0 1px 3px rgba(15,23,42,0.04);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .card-hdr {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    margin-bottom: 6px; flex-shrink: 0; border-bottom: 1px solid var(--border-soft); padding-bottom: 5px;
+  }
+  .card-hdr h2 {
+    font-size: 11px; font-weight: 800; margin: 0; color: var(--navy);
+    text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .sub-hint { font-size: 10px; color: var(--muted); font-weight: 500; }
+
+  button {
+    background: var(--blue); color: #fff; border: none; padding: 5px 9px; border-radius: 6px;
+    cursor: pointer; font-size: 11px; font-weight: 600; transition: filter 0.15s; white-space: nowrap;
+  }
+  button:hover { filter: brightness(0.92); }
+  button.navy { background: var(--navy); }
+  button.green { background: var(--green); }
+  button.amber { background: #d97706; }
+  button.red { background: var(--red); }
+  button.outline { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+  button.outline.active-tab { background: #dbeafe; color: var(--navy); border-color: var(--blue); font-weight: 700; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* Left Column: Building Request List */
+  .bldg-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 5px; overflow-y: auto; }
+  .bldg-row {
+    border: 1px solid var(--border-soft); background: var(--surface); border-radius: 8px;
+    padding: 6px 8px; display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .bldg-row:hover { border-color: #93c5fd; background: #eff6ff; }
+  .bldg-row.busy { border-color: #93c5fd; background: #eff6ff; }
+  .bldg-row.serving { border-color: #86efac; background: #f0fdf4; }
+  .bldg-row.queued { border-color: #fcd34d; background: #fffbeb; }
+  .bldg-info { min-width: 0; flex: 1; }
+  .bldg-name { font-size: 11.5px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bldg-meta { font-size: 10px; color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: 5px; }
+
+  .pill { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700; border: 1px solid transparent; white-space: nowrap; }
+  .pill-IDLE, .pill-FREE { background: #dcfce7; color: #166534; border-color: #bbf7d0; }
+  .pill-DISPATCHED, .pill-CHARGING, .pill-NAVIGATING { background: #dbeafe; color: #1e40af; border-color: #bfdbfe; }
+  .pill-SERVING, .pill-ARRIVED { background: #d1fae5; color: #065f46; border-color: #a7f3d0; }
+  .pill-QUEUED, .pill-RESERVED, .pill-YIELD { background: #fef3c7; color: #92400e; border-color: #fde68a; }
+  .pill-OCCUPIED, .pill-DOCKED_IDLE { background: #e2e8f0; color: #334155; border-color: #cbd5e1; }
+  .pill-ALERT { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
+
+  .controls-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+
+  /* Center Column: Interactive Map + Docks */
+  .map-wrap {
+    flex: 1; min-height: 0; background: #f8fafc; border: 1px solid var(--border-soft);
+    border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative;
+  }
+  #mapCanvas { max-width: 100%; max-height: 100%; width: auto; height: 100%; display: block; cursor: pointer; background: #ffffff; }
+  .docks-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; flex-shrink: 0; }
+  .dock-card {
+    background: var(--surface); border: 1px solid var(--border-soft); border-radius: 8px;
+    padding: 6px 8px; font-size: 10.5px;
+  }
+
+  /* Right Column: Fleet BMS + Sensors + Log */
+  .bots-stack { display: flex; flex-direction: column; gap: 5px; flex-shrink: 0; }
+  .bot-card {
+    background: var(--surface); border: 1px solid var(--border-soft); border-radius: 8px;
+    padding: 6px 8px; cursor: pointer; transition: border-color 0.15s, background 0.15s;
+  }
+  .bot-card.selected { border-color: var(--navy); background: #eff6ff; box-shadow: inset 3px 0 0 var(--navy); }
+  .bot-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; }
+  .bar-bg { width: 100%; height: 6px; background: #e2e8f0; border-radius: 99px; overflow: hidden; margin: 4px 0; }
   .bar-fill { height: 100%; transition: width 0.3s; }
-  .metrics { font-size: 11px; color: var(--muted); line-height: 1.5; }
-  .metrics b { color: var(--text); }
-  .docks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .dock-card { background: #0f1724; border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 11px; }
-  .status-pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; }
-  .FREE { background: #123b26; color: #4ade80; }
-  .RESERVED { background: #3f2e10; color: #fbbf24; }
-  .CHARGING { background: #12304a; color: #38bdf8; }
-  .OCCUPIED { background: #1e293b; color: #cbd5e1; }
-  .ALERT { background: #4c141c; color: #f87171; }
-  .sensors-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 10px; align-items: center; }
-  .cam-img { width: 100%; border-radius: 8px; border: 1px solid var(--border); background: #070d16; min-height: 165px; object-fit: contain; }
-  .aruco-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; margin-bottom: 6px; }
-  .aruco-pill { padding: 3px 8px; border-radius: 6px; font-size: 11px; border: 1px solid var(--border); background: #0f1724; color: var(--muted); }
-  .aruco-pill.ok { border-color: #22c55e; color: #4ade80; background: #0e2e1c; }
-  .log { max-height: 105px; overflow-y: auto; font-size: 11px; font-family: monospace; background: #090e17; padding: 7px; border-radius: 6px; border: 1px solid var(--border); }
+  .bot-sub { display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: var(--muted); gap: 6px; }
+  .bot-sub b { color: var(--text); }
+
+  .sensor-row { display: grid; grid-template-columns: 1.12fr 1fr; gap: 8px; align-items: stretch; height: 132px; flex-shrink: 0; }
+  .cam-img {
+    width: 100%; height: 100%; border-radius: 7px; border: 1px solid var(--border-soft);
+    background: #f8fafc; object-fit: contain; display: block;
+  }
+  .lidar-box { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+  #lidarCanvas {
+    width: 100%; height: calc(100% - 21px); border-radius: 7px; border: 1px solid var(--border-soft);
+    background: #f8fafc; display: block;
+  }
+  .aruco-row { display: flex; gap: 4px; flex-wrap: nowrap; margin-top: 5px; flex-shrink: 0; }
+  .aruco-pill {
+    flex: 1; text-align: center; padding: 2px 4px; border-radius: 5px; font-size: 9.5px; font-weight: 600;
+    border: 1px solid var(--border-soft); background: var(--surface); color: var(--muted);
+  }
+  .aruco-pill.ok { background: #dcfce7; border-color: #86efac; color: #166534; }
+
+  .log-box {
+    flex: 1; min-height: 0; overflow-y: auto; background: var(--surface); border: 1px solid var(--border-soft);
+    border-radius: 7px; padding: 5px 7px; font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 10px; line-height: 1.42; color: #1e293b;
+  }
+  .log-entry { border-bottom: 1px dashed #e2e8f0; padding: 2px 0; }
+  .log-entry:last-child { border-bottom: none; }
 </style>
 </head>
 <body>
+
 <header>
-  <h1>⚡ Smart Campus EV Fleet &amp; Autonomous Charging Digital Twin</h1>
-  <span class="badge">Team ? · Pre-Built Campus Map + Structured Routing</span>
+  <div class="brand">
+    <div class="brand-logo">EV</div>
+    <h1>Campus EV Fleet &amp; Coordination Twin</h1>
+    <span class="team-pill">Team ?</span>
+  </div>
+  <div class="kpi-strip">
+    <span class="kpi">Free Bots: <b id="kpiFree">3/3</b></span>
+    <span class="kpi">Active: <b id="kpiActive">0</b></span>
+    <span class="kpi">Queued: <b id="kpiQueued">0</b></span>
+    <span class="kpi ok">Collision Guard: <b>20 Hz ACTIVE</b></span>
+    <button class="navy" onclick="sendCmd({cmd:'dispatch_demo_wave'})" title="Call 3 different buildings at once to test multi-robot allocation & collision avoidance">Call 3 Buildings (Demo)</button>
+    <button class="outline" onclick="sendCmd({cmd:'reset_batteries'})">Reset Fleet</button>
+  </div>
 </header>
 
-<div class="grid">
-  <div>
-    <div class="card">
-      <h2>
-        <span>Pre-Built Campus Map · Roads, Buildings &amp; Live LiDAR Overlay</span>
-        <span style="font-size:11px;color:#8fa3bf;text-transform:none;">Cyan dashed = Planned route · Green dots = Live LiDAR</span>
-      </h2>
-      <canvas id="mapCanvas" width="760" height="680"></canvas>
+<div class="workspace">
+  <!-- COLUMN 1: BUILDING REQUEST DISPATCHER -->
+  <div class="col">
+    <div class="card" style="flex:1;">
+      <div class="card-hdr">
+        <h2>Campus Building Requests</h2>
+        <span class="sub-hint">Auto-assigns closest free EV</span>
+      </div>
+      <div class="bldg-list" id="buildingList">
+        <div class="sub-hint">Waiting for coordinator telemetry...</div>
+      </div>
     </div>
 
-    <div class="card">
-      <h2>
-        <span>Live Bot Sensor Inspector (Camera + YOLOv8/ArUco + 360° LiDAR)</span>
-        <span style="display:flex;gap:5px;">
-          <button id="tab_bot_1" class="active-tab" onclick="selectBot('bot_1')">Bot 1</button>
-          <button id="tab_bot_2" class="sec" onclick="selectBot('bot_2')">Bot 2</button>
-          <button id="tab_bot_3" class="sec" onclick="selectBot('bot_3')">Bot 3</button>
+    <div class="card" style="flex-shrink:0;">
+      <div class="card-hdr">
+        <h2>Fleet &amp; Safety Controls (<span id="selBotLbl">bot_1</span>)</h2>
+        <span class="sub-hint">Judge fault drills</span>
+      </div>
+      <div class="controls-grid">
+        <button class="amber" onclick="sendCmd({cmd:'force_low_battery', bot:selectedBot})">Low SoC (&lt;20%)</button>
+        <button class="red" onclick="sendCmd({cmd:'thermal_anomaly', bot:selectedBot})">Thermal Alert</button>
+        <button class="outline" onclick="sendCmd({cmd:'return_to_dock', bot:selectedBot})">Recall to Dock</button>
+        <button class="outline" onclick="sendCmd({cmd:'stop_bot', bot:selectedBot})">Pause Selected</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- COLUMN 2: INTERACTIVE DIGITAL TWIN MAP + EV DOCKS -->
+  <div class="col">
+    <div class="card" style="flex:1;">
+      <div class="card-hdr">
+        <h2>Live Pre-Built Campus Map &amp; Coordination Twin</h2>
+        <span class="sub-hint">Click any building badge to request · Cyan = Path · Circle = Safety Halo</span>
+      </div>
+      <div class="map-wrap">
+        <canvas id="mapCanvas" width="780" height="700"></canvas>
+      </div>
+    </div>
+
+    <div class="card" style="flex-shrink:0; padding: 7px 10px;">
+      <div class="card-hdr" style="margin-bottom:5px; padding-bottom:3px;">
+        <h2>Smart EV Charging Docks (Auto-Reservation)</h2>
+        <span class="sub-hint">Distance-locked charging (&le;0.45 m)</span>
+      </div>
+      <div class="docks-grid" id="docksGrid"></div>
+    </div>
+  </div>
+
+  <!-- COLUMN 3: BMS VITALS + SENSORS + COORDINATOR LOG -->
+  <div class="col">
+    <div class="card" style="flex-shrink:0;">
+      <div class="card-hdr">
+        <h2>EV Battery Health &amp; Fleet Status</h2>
+        <span class="sub-hint">Click row to inspect sensor</span>
+      </div>
+      <div class="bots-stack" id="botsGrid"></div>
+    </div>
+
+    <div class="card" style="flex-shrink:0;">
+      <div class="card-hdr">
+        <h2>Sensor &amp; AI Vision (<span id="sensorBotTitle">EV-BOT 1</span>)</h2>
+        <span style="display:flex;gap:4px;">
+          <button id="tab_bot_1" class="outline active-tab" style="padding:2px 7px;font-size:10px;" onclick="selectBot('bot_1')">Bot 1</button>
+          <button id="tab_bot_2" class="outline" style="padding:2px 7px;font-size:10px;" onclick="selectBot('bot_2')">Bot 2</button>
+          <button id="tab_bot_3" class="outline" style="padding:2px 7px;font-size:10px;" onclick="selectBot('bot_3')">Bot 3</button>
         </span>
-      </h2>
-      <div class="sensors-grid">
-        <div>
-          <img id="camFeed" class="cam-img" src="/api/camera?bot=bot_1" alt="Live Bot Camera"/>
-        </div>
-        <div>
-          <canvas id="lidarCanvas" width="240" height="200"></canvas>
-          <div id="lidarStats" class="metrics" style="margin-top:4px;text-align:center;">LiDAR waiting...</div>
+      </div>
+      <div class="sensor-row">
+        <img id="camFeed" class="cam-img" src="/api/camera?bot=bot_1" alt="Live Camera"/>
+        <div class="lidar-box">
+          <canvas id="lidarCanvas" width="220" height="104"></canvas>
+          <div id="lidarStats" class="sub-hint" style="text-align:center;margin-top:3px;white-space:nowrap;font-size:9.5px;overflow:hidden;">LiDAR waiting...</div>
         </div>
       </div>
       <div class="aruco-row" id="arucoRow"></div>
     </div>
-  </div>
 
-  <div>
-    <div class="card">
-      <h2>Mission Control · Assign Destination Per EV Bot</h2>
-      <div id="dispatchPanel">
-        <div class="dispatch-row">
-          <b style="color:#60a5fa;">EV-Bot 1 (Blue)</b>
-          <select id="dest_bot_1"></select>
-          <button onclick="startMission('bot_1')">Start</button>
-          <button class="sec" onclick="sendCmd({cmd:'return_to_dock', bot:'bot_1'})">Dock</button>
-          <button class="danger" onclick="sendCmd({cmd:'stop_bot', bot:'bot_1'})">Stop</button>
-        </div>
-        <div class="dispatch-row">
-          <b style="color:#4ade80;">EV-Bot 2 (Green)</b>
-          <select id="dest_bot_2"></select>
-          <button onclick="startMission('bot_2')">Start</button>
-          <button class="sec" onclick="sendCmd({cmd:'return_to_dock', bot:'bot_2'})">Dock</button>
-          <button class="danger" onclick="sendCmd({cmd:'stop_bot', bot:'bot_2'})">Stop</button>
-        </div>
-        <div class="dispatch-row">
-          <b style="color:#fb923c;">EV-Bot 3 (Amber)</b>
-          <select id="dest_bot_3"></select>
-          <button onclick="startMission('bot_3')">Start</button>
-          <button class="sec" onclick="sendCmd({cmd:'return_to_dock', bot:'bot_3'})">Dock</button>
-          <button class="danger" onclick="sendCmd({cmd:'stop_bot', bot:'bot_3'})">Stop</button>
-        </div>
+    <div class="card" style="flex:1;">
+      <div class="card-hdr">
+        <h2>Coordinator, Yielding &amp; Sign Detection Log</h2>
+        <span class="sub-hint" id="signTopBadge">Vision Ready</span>
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
-        <button class="warn" onclick="sendCmd({cmd:'force_low_battery', bot:selectedBot})">Inject Low Battery (<span id="selBotLbl1">bot_1</span>)</button>
-        <button class="danger" onclick="sendCmd({cmd:'thermal_anomaly', bot:selectedBot})">Inject Thermal Alert (<span id="selBotLbl2">bot_1</span>)</button>
-        <button class="sec" onclick="sendCmd({cmd:'reset_batteries'})">Reset All Batteries</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>EV Battery Health &amp; Telemetry Monitor</h2>
-      <div class="bots" id="botsGrid"></div>
-    </div>
-
-    <div class="card">
-      <h2>Smart EV Charging Stations (Home &amp; Shared Docks)</h2>
-      <div class="docks" id="docksGrid"></div>
-    </div>
-
-    <div class="card">
-      <h2>AI Sign Detections (YOLOv8) &amp; Mission Event Log</h2>
-      <div class="log" id="signLog" style="margin-bottom:6px;">No signs detected yet...</div>
-      <div class="log" id="eventLog"></div>
+      <div class="log-box" id="eventLog"></div>
     </div>
   </div>
 </div>
 
 <script>
 let selectedBot = 'bot_1';
-let destPopulated = false;
+let latestTelemetry = null;
 const mapImg = new Image();
 mapImg.src = '/map.png';
 
-// Campus crop covering Main Gate, Docks, Admin, Sports, Auditorium, Workshop, Library
 const VIEW = { xmin: -115, xmax: 105, ymin: -125, ymax: 75 };
 const FULL = { x0: -180, y1: 260, res: 0.25 };
 
@@ -169,20 +290,24 @@ function worldToCanvas(wx, wy, cw, ch) {
   return [u * cw, v * ch];
 }
 
+function canvasToWorld(cx, cy, cw, ch) {
+  const wx = VIEW.xmin + (cx / cw) * (VIEW.xmax - VIEW.xmin);
+  const wy = VIEW.ymax - (cy / ch) * (VIEW.ymax - VIEW.ymin);
+  return [wx, wy];
+}
+
 function selectBot(ns) {
   selectedBot = ns;
   ['bot_1', 'bot_2', 'bot_3'].forEach(b => {
     const el = document.getElementById('tab_' + b);
-    el.className = (b === ns) ? 'active-tab' : 'sec';
+    el.className = (b === ns) ? 'outline active-tab' : 'outline';
   });
-  document.getElementById('selBotLbl1').textContent = ns;
-  document.getElementById('selBotLbl2').textContent = ns;
+  document.getElementById('selBotLbl').textContent = ns;
+  document.getElementById('sensorBotTitle').textContent = ns.replace('_', '-').toUpperCase();
 }
 
-function startMission(ns) {
-  const dest = document.getElementById('dest_' + ns).value;
-  sendCmd({ cmd: 'start_mission', bot: ns, destination: dest });
-  selectBot(ns);
+function requestBuilding(destId) {
+  sendCmd({ cmd: 'request_building', destination: destId });
 }
 
 function sendCmd(payload) {
@@ -192,6 +317,25 @@ function sendCmd(payload) {
     body: JSON.stringify(payload)
   });
 }
+
+// Allow direct clicking on clickable destinations on the map canvas
+document.getElementById('mapCanvas').addEventListener('click', (ev) => {
+  if (!latestTelemetry || !latestTelemetry.destinations || !latestTelemetry.road_nodes) return;
+  const canvas = ev.target;
+  const rect = canvas.getBoundingClientRect();
+  const cx = (ev.clientX - rect.left) * (canvas.width / rect.width);
+  const cy = (ev.clientY - rect.top) * (canvas.height / rect.height);
+  const [wx, wy] = canvasToWorld(cx, cy, canvas.width, canvas.height);
+
+  let bestId = null, bestD = 12.0;
+  latestTelemetry.destinations.forEach(d => {
+    const pt = latestTelemetry.road_nodes[d.id];
+    if (!pt) return;
+    const dist = Math.hypot(wx - pt[0], wy - pt[1]);
+    if (dist < bestD) { bestD = dist; bestId = d.id; }
+  });
+  if (bestId) requestBuilding(bestId);
+});
 
 function drawMap(telemetry, lidars) {
   const canvas = document.getElementById('mapCanvas');
@@ -208,10 +352,10 @@ function drawMap(telemetry, lidars) {
   }
   if (!telemetry || !telemetry.robots) return;
 
-  // Draw stored pre-built road network lightly
+  // Road graph network
   if (telemetry.road_nodes && telemetry.road_edges) {
-    ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.42)';
+    ctx.lineWidth = 2.5;
     telemetry.road_edges.forEach(([u, v]) => {
       const pu = telemetry.road_nodes[u], pv = telemetry.road_nodes[v];
       if (!pu || !pv) return;
@@ -221,36 +365,78 @@ function drawMap(telemetry, lidars) {
     });
   }
 
-  // Draw Building Names on Pre-Built Map
+  // Clickable Service Building Request Badges
+  const reqMap = {};
+  (telemetry.building_requests || []).forEach(r => { reqMap[r.id] = r; });
+
+  const DEST_UI = {
+    'Admin_Block_Front': ['Admin Block', 0, -16],
+    'Main_Gate': ['Main Gate', 0, 18],
+    'Sports_Complex_Plaza': ['Sports Complex', -32, -16],
+    'Academic_East_Plaza': ['Academic Wing', 34, -16],
+    'Workshop_Road_East': ['EV Workshop', 0, -16],
+    'SW_EV_Parking': ['SW EV Plaza', -12, -15],
+    'SE_EV_Parking': ['SE EV Plaza', 12, -15],
+  };
+
+  // Subtle background architectural labels for upper/outer buildings only (avoid duplicating clickable node tags)
+  const HIDE_BG = new Set(['Main Gate & Security']);
   if (telemetry.buildings) {
-    ctx.font = 'bold 10px sans-serif';
+    ctx.font = '600 9px Inter, sans-serif';
     ctx.textAlign = 'center';
     telemetry.buildings.forEach(b => {
+      if (HIDE_BG.has(b.name)) return;
       if (b.x < VIEW.xmin || b.x > VIEW.xmax || b.y < VIEW.ymin || b.y > VIEW.ymax) return;
       const [bx, by] = worldToCanvas(b.x, b.y, cw, ch);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-      const w = ctx.measureText(b.name).width + 8;
-      ctx.fillRect(bx - w/2, by - 9, w, 15);
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillText(b.name, bx, by + 2);
+      ctx.fillStyle = 'rgba(71, 85, 105, 0.72)';
+      ctx.fillText(b.name, bx, by);
     });
     ctx.textAlign = 'left';
   }
 
-  // Draw EV Charging Docks
+  if (telemetry.destinations && telemetry.road_nodes) {
+    ctx.font = 'bold 9.5px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    telemetry.destinations.forEach(d => {
+      const pt = telemetry.road_nodes[d.id];
+      if (!pt) return;
+      const [bx, by] = worldToCanvas(pt[0], pt[1], cw, ch);
+      const req = reqMap[d.id] || { status: 'IDLE' };
+      const cfg = DEST_UI[d.id] || [d.label, 0, -15];
+      const shortLbl = cfg[0], ox = cfg[1], oy = cfg[2];
+
+      ctx.beginPath();
+      ctx.arc(bx, by, 5, 0, Math.PI * 2);
+      ctx.fillStyle = req.status === 'IDLE' ? '#003087' : (req.status === 'QUEUED' ? '#d97706' : '#16a34a');
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke();
+
+      const tag = req.assigned_bot ? `${shortLbl} [${req.assigned_bot}]` : (req.status === 'QUEUED' ? `${shortLbl} [Q#${req.queue_pos}]` : shortLbl);
+      const tw = ctx.measureText(tag).width + 10;
+      const lx = bx + ox, ly = by + oy;
+      ctx.fillStyle = req.status === 'IDLE' ? 'rgba(255,255,255,0.95)' : (req.status === 'QUEUED' ? '#fef3c7' : '#dcfce7');
+      ctx.fillRect(lx - tw/2, ly - 10, tw, 15);
+      ctx.strokeStyle = req.status === 'IDLE' ? '#003087' : (req.status === 'QUEUED' ? '#d97706' : '#16a34a');
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(lx - tw/2, ly - 10, tw, 15);
+      ctx.fillStyle = '#0f172a';
+      ctx.fillText(tag, lx, ly + 1);
+    });
+    ctx.textAlign = 'left';
+  }
+
+  // Charging Docks
   Object.values(telemetry.docks).forEach(d => {
     const [cx, cy] = worldToCanvas(d.x, d.y, cw, ch);
-    ctx.fillStyle = d.status === 'FREE' ? '#16a34a' : (d.status === 'CHARGING' ? '#0284c7' : (d.status === 'RESERVED' ? '#d97706' : '#475569'));
-    ctx.fillRect(cx - 10, cy - 10, 20, 20);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(cx - 10, cy - 10, 20, 20);
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 10px sans-serif';
-    ctx.fillText('⚡' + d.dock_id.toUpperCase(), cx + 12, cy + 3);
+    ctx.fillStyle = d.status === 'FREE' ? '#16a34a' : (d.status === 'CHARGING' ? '#2563eb' : (d.status === 'RESERVED' ? '#d97706' : '#64748b'));
+    ctx.fillRect(cx - 9, cy - 9, 18, 18);
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.strokeRect(cx - 9, cy - 9, 18, 18);
+    ctx.fillStyle = '#003087'; ctx.font = 'bold 9.5px Inter, sans-serif';
+    ctx.fillText('⚡' + d.dock_id.toUpperCase(), cx + 11, cy + 3);
   });
 
-  // Draw Planned Routes + Trails + Live Robots
+  // Robots: safety halos + planned routes + trails + LiDAR + arrows
+  const pxPerMeter = cw / (VIEW.xmax - VIEW.xmin);
   Object.values(telemetry.robots).forEach(rb => {
     if (rb.planned_coords && rb.planned_coords.length > 1) {
       ctx.save();
@@ -260,8 +446,8 @@ function drawMap(telemetry, lidars) {
         const [px, py] = worldToCanvas(pt[0], pt[1], cw, ch);
         if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       });
-      ctx.strokeStyle = '#06b6d4';
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 2.4;
       ctx.stroke();
       ctx.restore();
     }
@@ -273,14 +459,13 @@ function drawMap(telemetry, lidars) {
         if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       });
       ctx.strokeStyle = rb.color;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.2;
       ctx.stroke();
     }
 
-    // Live LiDAR points overlaid for selectedBot
     if (rb.ns === selectedBot && lidars && lidars[rb.ns] && lidars[rb.ns].pts) {
       const c = Math.cos(rb.yaw), s = Math.sin(rb.yaw);
-      ctx.fillStyle = '#10b981';
+      ctx.fillStyle = '#16a34a';
       lidars[rb.ns].pts.forEach(([lx, ly]) => {
         const wx = rb.x + lx * c - ly * s;
         const wy = rb.y + lx * s + ly * c;
@@ -290,24 +475,37 @@ function drawMap(telemetry, lidars) {
     }
 
     const [rx, ry] = worldToCanvas(rb.x, rb.y, cw, ch);
+
+    // 2.4m Coordination Safety Halo when active
+    if (rb.state !== 'DOCKED_IDLE' && rb.state !== 'CHARGING') {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 2.4 * pxPerMeter, 0, Math.PI * 2);
+      ctx.fillStyle = rb.yielding_to ? 'rgba(245, 158, 11, 0.16)' : 'rgba(37, 99, 235, 0.08)';
+      ctx.fill();
+      ctx.strokeStyle = rb.yielding_to ? '#d97706' : 'rgba(37, 99, 235, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+
     ctx.beginPath();
     ctx.arc(rx, ry, 8, 0, Math.PI * 2);
     ctx.fillStyle = rb.color;
     ctx.fill();
     ctx.lineWidth = 2;
-    ctx.strokeStyle = rb.thermal_alert ? '#ef4444' : '#ffffff';
+    ctx.strokeStyle = rb.thermal_alert ? '#dc2626' : '#ffffff';
     ctx.stroke();
 
     ctx.beginPath();
     ctx.moveTo(rx, ry);
     ctx.lineTo(rx + Math.cos(rb.yaw) * 14, ry - Math.sin(rb.yaw) * 14);
-    ctx.strokeStyle = '#111827';
+    ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 10px sans-serif';
-    ctx.fillText(`${rb.ns} (${rb.soc.toFixed(0)}%)`, rx + 10, ry - 4);
+    const tag = rb.yielding_to ? `${rb.ns} [YIELD]` : `${rb.ns} (${rb.soc.toFixed(0)}%)`;
+    ctx.fillStyle = rb.yielding_to ? '#b45309' : '#0f172a';
+    ctx.font = 'bold 10px Inter, sans-serif';
+    ctx.fillText(tag, rx + 10, ry - 4);
   });
 }
 
@@ -316,85 +514,120 @@ function drawLidarRadar(lidarData) {
   const ctx = canvas.getContext('2d');
   const cw = canvas.width, ch = canvas.height;
   const cx = cw / 2, cy = ch / 2;
-  const scale = 6.0; // 15m radius fits nicely
+  const scale = 3.4;
 
   ctx.clearRect(0, 0, cw, ch);
-  ctx.strokeStyle = '#1e293b';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, cw, ch);
+
+  ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 1;
   [4, 8, 12, 16].forEach(r => {
     ctx.beginPath(); ctx.arc(cx, cy, r * scale, 0, Math.PI * 2); ctx.stroke();
   });
   ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, ch); ctx.moveTo(0, cy); ctx.lineTo(cw, cy); ctx.stroke();
 
-  // Bot icon facing UP (+X in robot frame)
-  ctx.fillStyle = '#38bdf8';
+  ctx.fillStyle = '#003087';
   ctx.beginPath();
-  ctx.moveTo(cx, cy - 8); ctx.lineTo(cx - 5, cy + 6); ctx.lineTo(cx + 5, cy + 6); ctx.closePath(); ctx.fill();
+  ctx.moveTo(cx, cy - 7); ctx.lineTo(cx - 4.5, cy + 5); ctx.lineTo(cx + 4.5, cy + 5); ctx.closePath(); ctx.fill();
 
   if (!lidarData || !lidarData.pts) {
     document.getElementById('lidarStats').textContent = `${selectedBot}: Waiting for /scan`;
     return;
   }
 
-  ctx.fillStyle = '#22c55e';
+  ctx.fillStyle = '#16a34a';
   lidarData.pts.forEach(([lx, ly]) => {
-    // Robot forward (+lx) -> screen UP (-y), robot left (+ly) -> screen LEFT (-x)
     const sx = cx - ly * scale;
     const sy = cy - lx * scale;
     ctx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
   });
   document.getElementById('lidarStats').textContent =
-    `${selectedBot.toUpperCase()} LiDAR: ${lidarData.hits} hits | Min obstacle: ${lidarData.min_dist ?? '-'} m`;
+    `Min clear: ${lidarData.min_dist ?? '-'} m · ${lidarData.hits} hits`;
 }
 
 function updateUI(data) {
   const t = data.telemetry;
   const v = data.vision;
   const lidars = data.lidars || {};
-
-  if (t && t.destinations && !destPopulated) {
-    destPopulated = true;
-    const opts = t.destinations.map(d => `<option value="${d.id}">${d.label}</option>`).join('');
-    ['bot_1', 'bot_2', 'bot_3'].forEach((b, idx) => {
-      const sel = document.getElementById('dest_' + b);
-      sel.innerHTML = opts;
-      if (t.destinations[idx % t.destinations.length]) {
-        sel.value = t.destinations[idx % t.destinations.length].id;
-      }
-    });
-  }
+  latestTelemetry = t;
 
   if (t && t.robots) {
     drawMap(t, lidars);
-    document.getElementById('botsGrid').innerHTML = Object.values(t.robots).map(rb => {
-      const barColor = rb.soc < 25 ? '#ef4444' : (rb.soc < 50 ? '#f59e0b' : '#22c55e');
-      const pillCls = rb.thermal_alert ? 'ALERT' : (rb.state === 'CHARGING' ? 'CHARGING' : (rb.state === 'DOCKED_IDLE' ? 'OCCUPIED' : 'FREE'));
-      return `<div class="bot-card">
-        <div class="bot-title">
-          <span style="color:${rb.color}">${rb.label}</span>
-          <span class="status-pill ${pillCls}">${rb.thermal_alert ? 'THERMAL!' : rb.state}</span>
+
+    const robots = Object.values(t.robots);
+    const freeCnt = robots.filter(r => r.state === 'DOCKED_IDLE' || r.state === 'ARRIVED').length;
+    const activeCnt = robots.filter(r => !['DOCKED_IDLE', 'CHARGING'].includes(r.state)).length;
+    const qCnt = (t.pending_queue || []).length;
+    document.getElementById('kpiFree').textContent = `${freeCnt}/3`;
+    document.getElementById('kpiActive').textContent = `${activeCnt}`;
+    document.getElementById('kpiQueued').textContent = `${qCnt}`;
+
+    // Building Service Requests Panel
+    const breqs = t.building_requests || [];
+    document.getElementById('buildingList').innerHTML = breqs.map(b => {
+      const cls = b.status === 'SERVING' ? 'serving' : (b.status === 'QUEUED' ? 'queued' : (b.status === 'DISPATCHED' ? 'busy' : ''));
+      const shortSt = b.status === 'DISPATCHED' ? 'EN ROUTE' : b.status;
+      const pill = b.status === 'QUEUED' ? `QUEUED #${b.queue_pos}` : (b.assigned_bot ? `${shortSt} · ${b.assigned_bot}` : 'READY');
+      const meta = b.est_dist_m ? `Route: ${b.est_dist_m} m` : 'Auto-pick closest EV';
+      const busy = b.status !== 'IDLE';
+      return `<div class="bldg-row ${cls}">
+        <div class="bldg-info">
+          <div class="bldg-name" title="${b.label}">${b.label}</div>
+          <div class="bldg-meta">
+            <span class="pill pill-${b.status}">${pill}</span>
+            <span>${meta}</span>
+          </div>
+        </div>
+        <button class="${busy ? 'outline' : ''}" ${busy ? 'disabled' : ''} onclick="requestBuilding('${b.id}')">
+          ${busy ? 'Active' : 'Request EV'}
+        </button>
+      </div>`;
+    }).join('');
+
+    // Fleet Telemetry Cards
+    document.getElementById('botsGrid').innerHTML = robots.map(rb => {
+      const barColor = rb.soc < 25 ? '#dc2626' : (rb.soc < 50 ? '#d97706' : '#16a34a');
+      const stateShow = rb.thermal_alert ? 'THERMAL!' : (rb.yielding_to ? `YIELD->${rb.yielding_to}` : rb.state);
+      const pillCls = rb.thermal_alert ? 'ALERT' : (rb.yielding_to ? 'YIELD' : rb.state);
+      const selCls = rb.ns === selectedBot ? 'selected' : '';
+      return `<div class="bot-card ${selCls}" onclick="selectBot('${rb.ns}')">
+        <div class="bot-top">
+          <span style="display:flex;align-items:center;gap:6px;">
+            <span style="width:9px;height:9px;border-radius:50%;background:${rb.color};display:inline-block;"></span>
+            <span>${rb.label}</span>
+          </span>
+          <span class="pill pill-${pillCls}">${stateShow}</span>
         </div>
         <div class="bar-bg"><div class="bar-fill" style="width:${rb.soc}%; background:${barColor}"></div></div>
-        <div class="metrics">
-          SoC: <b>${rb.soc.toFixed(1)}%</b> | <b>${rb.voltage} V</b><br/>
-          Curr: <b>${rb.current} A</b> | Temp: <b>${rb.temp_c}°C</b><br/>
-          Dist: <b>${rb.dist_m} m</b> | Spd: <b>${rb.speed} m/s</b><br/>
-          Target: <b>${rb.target_name || '-'}</b>
+        <div class="bot-sub">
+          <span>SoC: <b>${rb.soc.toFixed(1)}%</b> · <b>${rb.voltage}V</b> · <b>${rb.temp_c}°C</b></span>
+          <span>Dist: <b>${rb.dist_m}m</b> · <b>${rb.speed}m/s</b></span>
+        </div>
+        <div class="bot-sub" style="margin-top:1px;">
+          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Task: <b>${rb.target_name || '-'}</b></span>
         </div>
       </div>`;
     }).join('');
 
+    // Smart EV Charging Stations
     document.getElementById('docksGrid').innerHTML = Object.values(t.docks).map(d => `
       <div class="dock-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-          <b>${d.label}</b>
-          <span class="status-pill ${d.status}">${d.status}</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+          <b style="color:var(--navy);">${d.label}</b>
+          <span class="pill pill-${d.status}">${d.status}</span>
         </div>
-        <div class="metrics">Occupant: <b>${d.occupant || 'Empty'}</b></div>
+        <div class="sub-hint">Occupant: <b style="color:var(--text);">${d.occupant || 'Available'}</b></div>
       </div>`).join('');
 
-    document.getElementById('eventLog').innerHTML = (t.alerts || []).map(a =>
-      `<div>[${a.ts}] <b>${a.source}</b>: ${a.message}</div>`
+    // Merged Coordinator + YOLO Log
+    const signEntries = (v && v.sign_events) ? v.sign_events.map(s => ({
+      ts: s.ts, src: s.bot + ' VISION', msg: `Sign ${s.label} (${(s.conf * 100).toFixed(0)}%)`
+    })) : [];
+    const coordEntries = (t.alerts || []).map(a => ({ ts: a.ts, src: a.source, msg: a.message }));
+    const combined = [...coordEntries, ...signEntries].slice(0, 18);
+    document.getElementById('eventLog').innerHTML = combined.map(e =>
+      `<div class="log-entry">[${e.ts}] <b>${e.src}</b>: ${e.msg}</div>`
     ).join('');
   }
 
@@ -405,20 +638,18 @@ function updateUI(data) {
     document.getElementById('arucoRow').innerHTML = [24, 25, 26, 27].map(id => {
       const ok = foundIds.has(id);
       const info = (v.aruco_verified || []).find(a => a.id === id);
-      return `<div class="aruco-pill ${ok ? 'ok' : ''}">ArUco #${id} ${ok ? '✓ (' + info.bot + ')' : 'Pending'}</div>`;
+      return `<div class="aruco-pill ${ok ? 'ok' : ''}">#${id} ${ok ? '✓ ' + info.bot : 'Wait'}</div>`;
     }).join('');
-
     if (v.sign_events && v.sign_events.length) {
-      document.getElementById('signLog').innerHTML = v.sign_events.map(s =>
-        `<div>[${s.ts}] <b>${s.bot}</b> classified <b>${s.label}</b> (${(s.conf * 100).toFixed(0)}%)</div>`
-      ).join('');
+      const last = v.sign_events[0];
+      document.getElementById('signTopBadge').textContent = `Last: ${last.bot} -> ${last.label}`;
     }
   }
 }
 
 setInterval(() => {
   fetch('/api/state').then(r => r.json()).then(updateUI).catch(() => {});
-}, 350);
+}, 320);
 
 setInterval(() => {
   document.getElementById('camFeed').src = `/api/camera?bot=${selectedBot}&t=${Date.now()}`;
@@ -457,7 +688,12 @@ class DashboardNode(Node):
 
         buf = io.BytesIO()
         if os.path.exists(MAP_PGM):
-            Image.open(MAP_PGM).convert("RGB").save(buf, format="PNG")
+            gray = np.array(Image.open(MAP_PGM).convert("L"))
+            # Render crisp architectural light map: free=white (#ffffff), walls=slate (#334155), unknown=#f1f5f9
+            rgb = np.full((gray.shape[0], gray.shape[1], 3), [241, 245, 249], dtype=np.uint8)
+            rgb[gray >= 230] = [255, 255, 255]
+            rgb[gray < 128] = [51, 65, 85]
+            Image.fromarray(rgb, mode="RGB").save(buf, format="PNG")
         self.map_png = buf.getvalue()
 
     def _tel_cb(self, msg: String):

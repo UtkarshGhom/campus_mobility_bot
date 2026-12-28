@@ -55,7 +55,7 @@ controller_server:
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.35
-      movement_time_allowance: 15.0
+      movement_time_allowance: 35.0
 
     general_goal_checker:
       stateful: True
@@ -92,7 +92,7 @@ controller_server:
       short_circuit_trajectory_evaluation: True
       stateful: True
       critics: ["RotateToGoal", "Oscillation", "BaseObstacle", "GoalAlign", "PathAlign", "PathDist", "GoalDist"]
-      BaseObstacle.scale: 0.20
+      BaseObstacle.scale: 0.55
       PathAlign.scale: 28.0
       PathAlign.forward_point_distance: 0.3
       GoalAlign.scale: 20.0

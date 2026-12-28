@@ -206,6 +206,7 @@ def generate_launch_description():
                 executable="controller_server",
                 output="screen",
                 parameters=[nav2_params],
+                remappings=[("cmd_vel", "cmd_vel_nav")],
             ),
             Node(
                 package="nav2_smoother",
@@ -227,6 +228,7 @@ def generate_launch_description():
                 name="behavior_server",
                 output="screen",
                 parameters=[nav2_params],
+                remappings=[("cmd_vel", "cmd_vel_nav")],
             ),
             Node(
                 package="nav2_bt_navigator",
