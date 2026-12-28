@@ -1,0 +1,26 @@
+{
+ "visual_triangles": 166482,
+ "collision_triangles": 125468,
+ "submeshes": 80,
+ "textures": 31,
+ "bbox_min": [
+  -617.41,
+  -550.0,
+  -10.0
+ ],
+ "bbox_max": [
+  678.01,
+  650.0,
+  120.0
+ ],
+ "skipped": {
+  "collision: flat ground layers (covered by ground box)": 56,
+  "collision: distant backdrop meshes (visual only)": 10,
+  "collision: continuous road kerbs (block intersections)": 16,
+  "collision: overhead instanced parts (tree canopies, lamp heads)": 199,
+  "line primitives (invisible highlight outlines)": 21,
+  "plain white unlit boxes (click-target proxies)": 5,
+  "sky dome (custom shader, no material)": 1,
+  "point primitives (stars)": 1
+ }
+}

@@ -1,0 +1,7 @@
+# World frame: X east, Y north, Z up (metres). Checked against the collision map (>=3 m clearance).
+main_entrance: {x: 0.0,   y: -135.0, z: 0.2, yaw: 1.5708}
+south_road:    {x: -40.0, y: -185.0, z: 0.2, yaw: 0.0}
+west_road:     {x: -92.0, y: 30.0,   z: 0.2, yaw: 1.5708}
+mid_road:      {x: -40.0, y: 92.0,   z: 0.2, yaw: 0.0}
+east_road:     {x: 93.0,  y: 0.0,    z: 0.2, yaw: 1.5708}
+north_road:    {x: 18.0,  y: 170.0,  z: 0.2, yaw: 3.1416}

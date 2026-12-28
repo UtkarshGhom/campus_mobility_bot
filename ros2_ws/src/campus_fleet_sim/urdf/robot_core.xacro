@@ -1,0 +1,123 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <material name="deep_black">
+    <color rgba="0.06 0.07 0.09 1"/>
+  </material>
+  <material name="accent_color">
+    <color rgba="$(arg accent_r) $(arg accent_g) $(arg accent_b) 1"/>
+  </material>
+
+  <link name="base_link">
+    <inertial>
+      <origin xyz="-0.001451878 0 0.0495004" rpy="0 0 0"/>
+      <mass value="1.5"/>
+      <inertia ixx="0.011" ixy="0" ixz="0" iyy="0.019" iyz="0" izz="0.026"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="file://$(find ${package_name})/meshes/base_link.STL"/>
+      </geometry>
+      <material name="deep_black"/>
+    </visual>
+    <!-- Distinct color-coded EV top deck & beacon so each fleet robot is clearly identifiable -->
+    <visual name="ev_deck_plate">
+      <origin xyz="-0.02 0 0.115" rpy="0 0 0"/>
+      <geometry><box size="0.26 0.20 0.022"/></geometry>
+      <material name="accent_color"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="file://$(find ${package_name})/meshes/base_link.STL"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <gazebo reference="base_link">
+    <visual>
+      <material>
+        <ambient>0.08 0.09 0.11 1</ambient>
+        <diffuse>0.12 0.14 0.17 1</diffuse>
+        <specular>0.2 0.2 0.2 1</specular>
+      </material>
+    </visual>
+    <mu1>0.2</mu1>
+    <mu2>0.2</mu2>
+    <gravity>true</gravity>
+  </gazebo>
+
+  <!-- Separate colored roof beacon link for unambiguous Gazebo material tinting -->
+  <link name="ev_beacon">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.05"/>
+      <inertia ixx="1e-4" ixy="0" ixz="0" iyy="1e-4" iyz="0" izz="1e-4"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.24 0.18 0.025"/></geometry>
+      <material name="accent_color"/>
+    </visual>
+  </link>
+  <joint name="J_ev_beacon" type="fixed">
+    <origin xyz="-0.02 0 0.125" rpy="0 0 0"/>
+    <parent link="base_link"/>
+    <child link="ev_beacon"/>
+  </joint>
+  <gazebo reference="ev_beacon">
+    <visual>
+      <material>
+        <ambient>$(arg accent_r) $(arg accent_g) $(arg accent_b) 1</ambient>
+        <diffuse>$(arg accent_r) $(arg accent_g) $(arg accent_b) 1</diffuse>
+        <emissive>$(arg accent_r) $(arg accent_g) $(arg accent_b) 0.45</emissive>
+      </material>
+    </visual>
+  </gazebo>
+
+  <xacro:macro name="wheel_link" params="name mass ixx ixy ixz iyy iyz izz joint_origin_xyz">
+    <link name="${name}">
+      <inertial>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <mass value="${mass}"/>
+        <inertia ixx="${ixx}" ixy="${ixy}" ixz="${ixz}" iyy="${iyy}" iyz="${iyz}" izz="${izz}"/>
+      </inertial>
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <geometry>
+          <mesh filename="file://$(find ${package_name})/meshes/${name}.STL"/>
+        </geometry>
+        <material name="deep_black"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry>
+          <cylinder radius="0.065" length="0.05"/>
+        </geometry>
+      </collision>
+    </link>
+
+    <joint name="J_${name}" type="continuous">
+      <origin xyz="${joint_origin_xyz}" rpy="0 0 0"/>
+      <parent link="base_link"/>
+      <child link="${name}"/>
+      <axis xyz="0 1 0"/>
+    </joint>
+
+    <gazebo reference="${name}">
+      <visual>
+        <material>
+          <ambient>0.04 0.04 0.05 1</ambient>
+          <diffuse>0.06 0.06 0.08 1</diffuse>
+        </material>
+      </visual>
+      <mu1>0.85</mu1>
+      <mu2>0.85</mu2>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:wheel_link name="TR_RF" mass="0.30" ixx="0.000516" ixy="0" ixz="0" iyy="0.000867" iyz="0" izz="0.000516" joint_origin_xyz="0.13 -0.11371 0.0278"/>
+  <xacro:wheel_link name="TR_RR" mass="0.30" ixx="0.000516" ixy="0" ixz="0" iyy="0.000867" iyz="0" izz="0.000516" joint_origin_xyz="-0.13 -0.11269 0.0278"/>
+  <xacro:wheel_link name="TR_LR" mass="0.30" ixx="0.000524" ixy="0" ixz="0" iyy="0.000880" iyz="0" izz="0.000524" joint_origin_xyz="-0.13 0.11371 0.0278"/>
+  <xacro:wheel_link name="TR_LF" mass="0.30" ixx="0.000516" ixy="0" ixz="0" iyy="0.000867" iyz="0" izz="0.000516" joint_origin_xyz="0.13 0.11371 0.0278"/>
+</robot>

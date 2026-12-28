@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<sdf version="1.11">
+  <model name="ait_campus">
+    <static>true</static>
+    <link name="campus">
+      <visual name="campus_visual">
+        <geometry><mesh><uri>model://ait_campus/meshes/campus_visual.dae</uri></mesh></geometry>
+      </visual>
+      <collision name="campus_collision">
+        <geometry><mesh><uri>model://ait_campus/meshes/campus_collision.dae</uri></mesh></geometry>
+      </collision>
+      <!-- Invisible flat ground; top face at z=0. The visible terrain is part of the mesh. -->
+      <collision name="ground_collision">
+        <pose>0 0 -0.5 0 0 0</pose>
+        <geometry><box><size>1200 1200 1</size></box></geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>
